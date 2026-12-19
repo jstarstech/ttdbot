@@ -203,13 +203,17 @@ export default class MediaConvert {
 
     static async getDuration(file: string): Promise<number> {
         const json = await MediaConvert.probe(file);
-        const duration = json.streams?.[0]?.duration ?? json.format?.duration;
+        const videoStream = json.streams?.find(stream => stream.codec_type === 'video');
+        // Stream 0 may be audio or a cover image, and some streams report "N/A".
+        const duration = [videoStream?.duration, json.format?.duration]
+            .map(Number)
+            .find(value => Number.isFinite(value) && value > 0);
 
-        if (duration === undefined || isNaN(Number(duration))) {
+        if (duration === undefined) {
             throw new Error('Unable to retrieve duration from ffprobe output');
         }
 
-        return Number(duration);
+        return duration;
     }
 
     static async getCodec(file: string): Promise<string | undefined> {

@@ -153,6 +153,64 @@ describe('MediaConvert', () => {
         expect(exec).toHaveBeenCalled();
     });
 
+    test('should prefer the video stream duration over an earlier audio stream', async () => {
+        const exec = (await import('node:child_process')).exec as unknown as ReturnType<typeof vi.fn>;
+
+        exec.mockImplementation((command, callback) => {
+            callback(
+                null,
+                JSON.stringify({
+                    streams: [
+                        { codec_type: 'audio', duration: '5.0' },
+                        { codec_type: 'video', duration: '30.0' }
+                    ],
+                    format: { duration: '30.0' }
+                }),
+                ''
+            );
+            return {} as never;
+        });
+
+        await expect(MediaConvert.getDuration('source.mp4')).resolves.toBe(30);
+    });
+
+    test('should fall back to container duration when the stream duration is N/A', async () => {
+        const exec = (await import('node:child_process')).exec as unknown as ReturnType<typeof vi.fn>;
+
+        exec.mockImplementation((command, callback) => {
+            callback(
+                null,
+                JSON.stringify({
+                    streams: [{ codec_type: 'video', duration: 'N/A' }],
+                    format: { duration: '12.5' }
+                }),
+                ''
+            );
+            return {} as never;
+        });
+
+        await expect(MediaConvert.getDuration('source.mp4')).resolves.toBe(12.5);
+    });
+
+    test('should throw when neither video stream nor container has a valid duration', async () => {
+        const exec = (await import('node:child_process')).exec as unknown as ReturnType<typeof vi.fn>;
+
+        exec.mockImplementation((command, callback) => {
+            callback(
+                null,
+                JSON.stringify({
+                    streams: [{ codec_type: 'video', duration: 'N/A' }]
+                }),
+                ''
+            );
+            return {} as never;
+        });
+
+        await expect(MediaConvert.getDuration('source.mp4')).rejects.toThrow(
+            'Unable to retrieve duration from ffprobe output'
+        );
+    });
+
     test('should report the video stream codec', async () => {
         const exec = (await import('node:child_process')).exec as unknown as ReturnType<typeof vi.fn>;
 
