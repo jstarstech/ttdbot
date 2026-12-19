@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import path from 'node:path';
-import { Bot, Context } from 'grammy';
+import { Bot, Context, GrammyError } from 'grammy';
 import winston from 'winston';
 import { Config } from './Config.js';
 import _logger from './Logger.js';
@@ -145,7 +145,28 @@ export default class TelegramBotClient extends TelegramSource {
         this.logger.info(`Running Telegram bot @${this.bot.botInfo.username}`);
 
         // start() long-polls until stopped; run it in the background so init() returns.
-        void this.bot.start().catch(error => this.logger.error('Telegram bot polling stopped', { error }));
+        // grammY retries transient errors itself and only rejects for 401/409 (fatal).
+        void this.bot.start().catch(error => this.handlePollingFailure(error));
+    }
+
+    /** Fatal long-polling failure is not recoverable in-process: log the cause and exit non-zero. */
+    private handlePollingFailure(error: unknown): never {
+        const code = error instanceof GrammyError ? error.error_code : undefined;
+
+        if (code === 401) {
+            this.logger.error('Telegram rejected the bot token (401 Unauthorized) — polling stopped; check bot.token', {
+                error
+            });
+        } else if (code === 409) {
+            this.logger.error(
+                'Another poller is using this bot token (409 Conflict) — polling stopped; stop the second instance or remove the webhook',
+                { error }
+            );
+        } else {
+            this.logger.error('Telegram bot polling stopped fatally', { error });
+        }
+
+        process.exit(1);
     }
 
     /**

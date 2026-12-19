@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { GrammyError } from 'grammy';
 import fs from 'node:fs/promises';
 import TelegramBotClient from '../TelegramBotClient';
 import { Config } from '../Config.js';
@@ -502,6 +503,82 @@ describe('TelegramBotClient API reachability', () => {
         await (bot as any).warnIfApiUnreachable();
 
         expect(mockLogger.error).not.toHaveBeenCalled();
+    });
+});
+
+describe('TelegramBotClient fatal polling failure', () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+        vi.useRealTimers();
+    });
+
+    const grammyError = (errorCode: number) =>
+        new GrammyError(
+            'Call to getUpdates failed',
+            { ok: false, error_code: errorCode, description: 'test error' } as never,
+            'getUpdates',
+            {}
+        );
+
+    function makePollingBot(start: ReturnType<typeof vi.fn>): TelegramBotClient {
+        const bot = makeBot();
+        bot['bot'] = {
+            on: vi.fn(),
+            catch: vi.fn(),
+            init: vi.fn().mockResolvedValue(undefined),
+            start,
+            botInfo: { username: 'TestBot' }
+        } as never;
+        vi.spyOn(bot as any, 'warnIfApiUnreachable').mockResolvedValue(undefined);
+        return bot;
+    }
+
+    test('exits non-zero with a token message on 401 Unauthorized', async () => {
+        vi.clearAllMocks();
+        const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+        const error = grammyError(401);
+        const bot = makePollingBot(vi.fn().mockRejectedValue(error));
+
+        await (bot as any).init();
+        await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(1));
+
+        expect(mockLogger.error).toHaveBeenCalledWith(expect.stringContaining('401 Unauthorized'), { error });
+    });
+
+    test('exits non-zero with a conflict message on 409 Conflict', async () => {
+        vi.clearAllMocks();
+        const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+        const error = grammyError(409);
+        const bot = makePollingBot(vi.fn().mockRejectedValue(error));
+
+        await (bot as any).init();
+        await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(1));
+
+        expect(mockLogger.error).toHaveBeenCalledWith(expect.stringContaining('409 Conflict'), { error });
+    });
+
+    test('exits non-zero on any other fatal polling error', async () => {
+        vi.clearAllMocks();
+        const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+        const error = new Error('unexpected');
+        const bot = makePollingBot(vi.fn().mockRejectedValue(error));
+
+        await (bot as any).init();
+        await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(1));
+
+        expect(mockLogger.error).toHaveBeenCalledWith('Telegram bot polling stopped fatally', { error });
+    });
+
+    test('does not exit while long polling is running', async () => {
+        vi.clearAllMocks();
+        const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+        const bot = makePollingBot(vi.fn().mockReturnValue(new Promise(() => {})));
+
+        await (bot as any).init();
+        await Promise.resolve();
+
+        expect(exit).not.toHaveBeenCalled();
     });
 });
 
