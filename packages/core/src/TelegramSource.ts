@@ -43,6 +43,13 @@ export default abstract class TelegramSource extends EventEmitter {
      * so a failed forward can still be re-sent instead of being lost.
      */
     protected async dispatch(payload: ForwardPayload): Promise<void> {
+        const hasText = typeof payload.text === 'string' && payload.text.trim() !== '';
+
+        if (!hasText && payload.mediaFiles.length === 0) {
+            this.logger.debug('Skipping empty payload', { url: payload.url });
+            return;
+        }
+
         const listeners = this.listeners('newMessage') as ((payload: ForwardPayload) => unknown)[];
         const results = await Promise.allSettled(listeners.map(listener => listener(payload)));
 
