@@ -16,16 +16,9 @@ discord_bot_token: "put-your-discord-bot-token-here"
 # Telegram session string.
 session_name: "put-your-telegram-session-here"
 
-# The Telegram channel names you want to forward messages from.
-input_channel_names:
-  - "channel name"
-
 # The Telegram channel IDs you want to forward messages from.
 input_channel_ids:
   - 0
-
-# Output channel ids. Keep as an empty list unless you use it in code.
-output_channel_ids: []
 
 # The Discord channel id to forward messages to.
 discord_channel:

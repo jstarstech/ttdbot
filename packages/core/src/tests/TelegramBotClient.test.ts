@@ -26,9 +26,7 @@ const baseConfig = {
     api_hash: '',
     discord_bot_token: '',
     session_name: '',
-    input_channel_names: [],
     input_channel_ids: [],
-    output_channel_ids: [],
     discord_channel: [],
     bot: { token: 'x', allowed_user_ids: [111], allowed_chat_ids: [-100222] }
 } as unknown as Config;

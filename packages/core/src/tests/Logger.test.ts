@@ -11,9 +11,7 @@ const baseConfig: Config = {
     api_hash: '',
     discord_bot_token: '',
     session_name: '',
-    input_channel_names: [],
     input_channel_ids: [],
-    output_channel_ids: [],
     discord_channel: []
 };
 

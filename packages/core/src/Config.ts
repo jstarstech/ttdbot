@@ -141,9 +141,7 @@ export interface Config {
     api_hash: string;
     discord_bot_token: string;
     session_name: string;
-    input_channel_names: [];
     input_channel_ids: number[];
-    output_channel_ids: [];
     discord_channel: string[];
     /** Gates the gramjs user-account source (defaults to enabled). */
     user_client?: { enabled?: boolean };
