@@ -286,6 +286,7 @@ describe('TelegramClientBot._onNewMessage', () => {
             message: {
                 id: 1,
                 groupedId,
+                message: 'hello',
                 getSender: vi.fn().mockResolvedValue(sender)
             }
         };
@@ -328,6 +329,30 @@ describe('TelegramClientBot._onNewMessage', () => {
         await telegramClientBot._onNewMessage(makeChannelEvent(555, { toJSNumber: () => 1 }) as never);
 
         expect(grouped).toHaveBeenCalledTimes(1);
+        expect(onNewMessage).not.toHaveBeenCalled();
+    });
+
+    test('ignores service messages with an action', async () => {
+        telegramClientBot = makeBot({ ...mockConfig, input_channel_ids: [555] });
+        const downloadMedia = vi.spyOn(telegramClientBot, 'downloadMedia').mockResolvedValue(undefined);
+        const onNewMessage = vi.fn();
+        telegramClientBot.on('newMessage', onNewMessage);
+
+        const sender = Object.create(Api.Channel.prototype);
+        sender.id = { toJSNumber: () => 555 };
+
+        const event = {
+            message: {
+                id: 1,
+                groupedId: null,
+                action: {},
+                getSender: vi.fn().mockResolvedValue(sender)
+            }
+        };
+
+        await telegramClientBot._onNewMessage(event as never);
+
+        expect(downloadMedia).not.toHaveBeenCalled();
         expect(onNewMessage).not.toHaveBeenCalled();
     });
 

@@ -230,6 +230,11 @@ export default class TelegramClientBot extends TelegramSource {
 
     async _onNewMessage(event: NewMessageEvent) {
         const msg = event.message;
+
+        if (msg.action) {
+            return;
+        }
+
         const sender = await msg.getSender();
 
         let isFromList = false;
