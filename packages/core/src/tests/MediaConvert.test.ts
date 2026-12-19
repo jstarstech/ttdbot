@@ -247,7 +247,7 @@ describe('MediaConvert', () => {
         await expect(promise).rejects.toThrow(/signal SIGSEGV.*Segmentation fault/s);
     });
 
-    test('should kill ffmpeg and reject when it runs past the timeout', async () => {
+    test('should kill ffmpeg and reject when it produces no output past the idle timeout', async () => {
         const spawn = (await import('node:child_process')).spawn as unknown as ReturnType<typeof vi.fn>;
         const child = new EventEmitter() as EventEmitter & {
             stderr: EventEmitter;
@@ -261,12 +261,42 @@ describe('MediaConvert', () => {
         vi.useFakeTimers();
         try {
             const promise = mediaConvert.splitVideoPart('/src/source.mp4', 0, '/out/source-1.mp4');
-            const outcome = expect(promise).rejects.toThrow(/ffmpeg timed out/);
+            const outcome = expect(promise).rejects.toThrow(/ffmpeg produced no output/);
 
             await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
             await outcome;
 
             expect(child.kill).toHaveBeenCalledWith('SIGKILL');
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    test('should keep a long-running ffmpeg alive while it keeps printing progress', async () => {
+        const spawn = (await import('node:child_process')).spawn as unknown as ReturnType<typeof vi.fn>;
+        const child = new EventEmitter() as EventEmitter & {
+            stderr: EventEmitter;
+            kill: ReturnType<typeof vi.fn>;
+        };
+        child.stderr = new EventEmitter();
+        child.kill = vi.fn();
+        spawn.mockClear();
+        spawn.mockReturnValue(child as never);
+
+        vi.useFakeTimers();
+        try {
+            const promise = mediaConvert.splitVideoPart('/src/source.mp4', 0, '/out/source-1.mp4');
+            promise.catch(() => undefined);
+
+            // Two hours of work with progress every 4 minutes: never idle for 10 minutes.
+            for (let i = 0; i < 30; i++) {
+                child.stderr.emit('data', Buffer.from('frame=1'));
+                await vi.advanceTimersByTimeAsync(4 * 60 * 1000);
+            }
+
+            expect(child.kill).not.toHaveBeenCalled();
+            child.emit('close', 0, null);
+            await expect(promise).resolves.toBeUndefined();
         } finally {
             vi.useRealTimers();
         }

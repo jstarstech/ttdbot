@@ -18,8 +18,10 @@ if (pathToFfmpeg === null) {
 // leaving headroom for multipart/embed overhead and ffmpeg's soft -fs overshoot.
 const MAX_PART_SIZE_BYTES = 9_000_000;
 
-// A stuck ffmpeg must not hold the serial forwarding queue forever.
-const FFMPEG_TIMEOUT_MS = 10 * 60 * 1000;
+// A stuck ffmpeg must not hold the serial forwarding queue forever, but a long
+// legitimate encode must survive: reset the timer on every stderr chunk (ffmpeg
+// prints progress roughly twice a second while working).
+const FFMPEG_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 
 export default class MediaConvert {
     private src = '';
@@ -157,6 +159,7 @@ export default class MediaConvert {
             let stderrTail = '';
             const maxStderr = 4000;
             let settled = false;
+            let timer: ReturnType<typeof setTimeout> | undefined;
 
             function finish(callback: () => void): void {
                 if (settled) {
@@ -167,12 +170,18 @@ export default class MediaConvert {
                 callback();
             }
 
-            const timer = setTimeout(() => {
-                child.kill('SIGKILL');
-                finish(() => reject(new Error(`ffmpeg timed out after ${FFMPEG_TIMEOUT_MS / 1000}s`)));
-            }, FFMPEG_TIMEOUT_MS);
+            const armTimeout = () => {
+                clearTimeout(timer);
+                timer = setTimeout(() => {
+                    child.kill('SIGKILL');
+                    finish(() => reject(new Error(`ffmpeg produced no output for ${FFMPEG_IDLE_TIMEOUT_MS / 1000}s`)));
+                }, FFMPEG_IDLE_TIMEOUT_MS);
+            };
+
+            armTimeout();
 
             child.stderr.on('data', (chunk: Buffer) => {
+                armTimeout();
                 stderrTail = (stderrTail + chunk.toString()).slice(-maxStderr);
             });
 
