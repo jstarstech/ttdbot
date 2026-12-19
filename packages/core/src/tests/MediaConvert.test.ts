@@ -247,6 +247,55 @@ describe('MediaConvert', () => {
         await expect(promise).rejects.toThrow(/signal SIGSEGV.*Segmentation fault/s);
     });
 
+    test('should kill ffmpeg and reject when it runs past the timeout', async () => {
+        const spawn = (await import('node:child_process')).spawn as unknown as ReturnType<typeof vi.fn>;
+        const child = new EventEmitter() as EventEmitter & {
+            stderr: EventEmitter;
+            kill: ReturnType<typeof vi.fn>;
+        };
+        child.stderr = new EventEmitter();
+        child.kill = vi.fn();
+        spawn.mockClear();
+        spawn.mockReturnValue(child as never);
+
+        vi.useFakeTimers();
+        try {
+            const promise = mediaConvert.splitVideoPart('/src/source.mp4', 0, '/out/source-1.mp4');
+            const outcome = expect(promise).rejects.toThrow(/ffmpeg timed out/);
+
+            await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+            await outcome;
+
+            expect(child.kill).toHaveBeenCalledWith('SIGKILL');
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    test('should clear the timeout once ffmpeg exits successfully', async () => {
+        const spawn = (await import('node:child_process')).spawn as unknown as ReturnType<typeof vi.fn>;
+        const child = new EventEmitter() as EventEmitter & {
+            stderr: EventEmitter;
+            kill: ReturnType<typeof vi.fn>;
+        };
+        child.stderr = new EventEmitter();
+        child.kill = vi.fn();
+        spawn.mockClear();
+        spawn.mockReturnValue(child as never);
+
+        vi.useFakeTimers();
+        try {
+            const promise = mediaConvert.splitVideoPart('/src/source.mp4', 0, '/out/source-1.mp4');
+            child.emit('close', 0, null);
+            await expect(promise).resolves.toBeUndefined();
+
+            await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+            expect(child.kill).not.toHaveBeenCalled();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     test('seeks before the input so each split part decodes only its own segment', async () => {
         const spawn = (await import('node:child_process')).spawn as unknown as ReturnType<typeof vi.fn>;
         const child = new EventEmitter() as EventEmitter & { stderr: EventEmitter };

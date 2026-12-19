@@ -18,6 +18,9 @@ if (pathToFfmpeg === null) {
 // leaving headroom for multipart/embed overhead and ffmpeg's soft -fs overshoot.
 const MAX_PART_SIZE_BYTES = 9_000_000;
 
+// A stuck ffmpeg must not hold the serial forwarding queue forever.
+const FFMPEG_TIMEOUT_MS = 10 * 60 * 1000;
+
 export default class MediaConvert {
     private src = '';
     private dest = '';
@@ -153,20 +156,37 @@ export default class MediaConvert {
 
             let stderrTail = '';
             const maxStderr = 4000;
+            let settled = false;
+
+            function finish(callback: () => void): void {
+                if (settled) {
+                    return;
+                }
+                settled = true;
+                clearTimeout(timer);
+                callback();
+            }
+
+            const timer = setTimeout(() => {
+                child.kill('SIGKILL');
+                finish(() => reject(new Error(`ffmpeg timed out after ${FFMPEG_TIMEOUT_MS / 1000}s`)));
+            }, FFMPEG_TIMEOUT_MS);
 
             child.stderr.on('data', (chunk: Buffer) => {
                 stderrTail = (stderrTail + chunk.toString()).slice(-maxStderr);
             });
 
-            child.once('error', reject);
+            child.once('error', err => finish(() => reject(err)));
             child.once('close', (code, signal) => {
                 if (code === 0) {
-                    resolve(true);
+                    finish(() => resolve(true));
                     return;
                 }
 
                 const reason = signal ? `signal ${signal}` : `code ${code ?? 'null'}`;
-                reject(new Error(`ffmpeg exited with ${reason}${stderrTail ? `: ${stderrTail.trim()}` : ''}`));
+                finish(() =>
+                    reject(new Error(`ffmpeg exited with ${reason}${stderrTail ? `: ${stderrTail.trim()}` : ''}`))
+                );
             });
         });
     }
