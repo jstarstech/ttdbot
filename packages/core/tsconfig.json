@@ -11,15 +11,12 @@
     "skipLibCheck": true,
     "esModuleInterop": true,
     "allowSyntheticDefaultImports": true,
+    "types": ["node"],
     "forceConsistentCasingInFileNames": true, /* Disallow inconsistently-cased references to the same file. */
     "declaration": false, /* Generates corresponding '.d.ts' file. */
     "strictNullChecks": true,
     "resolveJsonModule": true,
     "sourceMap": false,
-    "typeRoots": [
-      "types",
-      "node_modules/@types"
-    ],
   },
   "exclude": [
     "node_modules",
