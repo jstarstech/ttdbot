@@ -8,22 +8,40 @@ vi.mock('node:fs/promises', () => ({
 
 const readFile = fs.readFile as unknown as ReturnType<typeof vi.fn>;
 
+const validYaml = `
+dataDir: data
+logLevel: info
+api_id: 42
+api_hash: hash
+discord_bot_token: token
+session_name: session
+input_channel_ids: [555]
+discord_channel: ["123"]
+`;
+
 describe('loadConfig', () => {
     beforeEach(() => {
         readFile.mockReset();
     });
 
     test('parses YAML config into an object', async () => {
-        readFile.mockResolvedValue('dataDir: data\nlogLevel: info\napi_id: 42\n');
+        readFile.mockResolvedValue(validYaml);
 
         const config = await loadConfig('/some/config.yml');
 
-        expect(config).toMatchObject({ dataDir: 'data', logLevel: 'info', api_id: 42 });
+        expect(config).toMatchObject({
+            dataDir: 'data',
+            logLevel: 'info',
+            api_id: 42,
+            discord_bot_token: 'token',
+            discord_channel: ['123'],
+            input_channel_ids: [555]
+        });
         expect(readFile).toHaveBeenCalledWith('/some/config.yml', 'utf8');
     });
 
     test('defaults to the workspace config.yml path', async () => {
-        readFile.mockResolvedValue('dataDir: data\n');
+        readFile.mockResolvedValue(validYaml);
 
         await loadConfig();
 
@@ -34,5 +52,56 @@ describe('loadConfig', () => {
         readFile.mockResolvedValue('foo: [unclosed');
 
         await expect(loadConfig('/bad.yml')).rejects.toBeInstanceOf(Error);
+    });
+
+    test('normalizes numeric discord_channel ids to strings', async () => {
+        readFile.mockResolvedValue(validYaml.replace('["123"]', '[123]'));
+
+        const config = await loadConfig('/some/config.yml');
+
+        expect(config.discord_channel).toEqual(['123']);
+    });
+
+    test('rejects a missing or empty discord_channel', async () => {
+        readFile.mockResolvedValue(validYaml.replace('discord_channel: ["123"]', 'discord_channel: []'));
+        await expect(loadConfig('/bad.yml')).rejects.toThrow(/discord_channel/);
+
+        readFile.mockResolvedValue(validYaml.replace('discord_channel: ["123"]\n', ''));
+        await expect(loadConfig('/bad.yml')).rejects.toThrow(/discord_channel/);
+    });
+
+    test('rejects a missing or non-list input_channel_ids when the user client is enabled', async () => {
+        readFile.mockResolvedValue(validYaml.replace('input_channel_ids: [555]', 'input_channel_ids: 555'));
+        await expect(loadConfig('/bad.yml')).rejects.toThrow(/input_channel_ids/);
+
+        readFile.mockResolvedValue(validYaml.replace('input_channel_ids: [555]\n', ''));
+        await expect(loadConfig('/bad.yml')).rejects.toThrow(/input_channel_ids/);
+    });
+
+    test('rejects an invalid api_id when the user client is enabled', async () => {
+        readFile.mockResolvedValue(validYaml.replace('api_id: 42', 'api_id: 0'));
+
+        await expect(loadConfig('/bad.yml')).rejects.toThrow(/api_id/);
+    });
+
+    test('does not require user-client fields when that source is disabled', async () => {
+        readFile.mockResolvedValue(`
+dataDir: data
+logLevel: info
+discord_bot_token: token
+discord_channel: ["123"]
+user_client:
+  enabled: false
+`);
+
+        const config = await loadConfig('/bot-only.yml');
+
+        expect(config.discord_channel).toEqual(['123']);
+    });
+
+    test('rejects malformed bot lists', async () => {
+        readFile.mockResolvedValue(`${validYaml}bot:\n  enabled: true\n  token: t\n  allowed_user_ids: nope\n`);
+
+        await expect(loadConfig('/bad.yml')).rejects.toThrow(/bot\.allowed_user_ids/);
     });
 });
