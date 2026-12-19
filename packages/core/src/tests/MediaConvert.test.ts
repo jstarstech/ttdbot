@@ -141,6 +141,22 @@ describe('MediaConvert', () => {
         expect(splitVideoPartSpy).toHaveBeenCalledTimes(1);
     });
 
+    test('removes already created parts when splitting fails mid-way', async () => {
+        mediaConvert.setSrc('source.mp4');
+        (statSync as Mock).mockReturnValue({ size: 9_000_000 });
+        vi.spyOn(MediaConvert, 'getDuration').mockImplementation(async file => (file === 'source.mp4' ? 30 : 10));
+        vi.spyOn(mediaConvert, 'splitVideoPart')
+            .mockResolvedValueOnce(undefined)
+            .mockRejectedValueOnce(new Error('ffmpeg died'));
+        const unlinkSyncMock = unlinkSync as unknown as ReturnType<typeof vi.fn>;
+        unlinkSyncMock.mockClear();
+
+        await expect(mediaConvert.splitBySize()).rejects.toThrow('ffmpeg died');
+
+        expect(unlinkSyncMock).toHaveBeenCalledWith('/mock/data/dir/convert/source-1.mp4');
+        expect(unlinkSyncMock).toHaveBeenCalledWith('/mock/data/dir/convert/source-2.mp4');
+    });
+
     test('should use container duration when stream duration is missing', async () => {
         const exec = (await import('node:child_process')).exec as unknown as ReturnType<typeof vi.fn>;
 

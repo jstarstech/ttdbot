@@ -226,9 +226,13 @@ export default class DiscordClient {
         }
 
         if (!delivered) {
-            // Keep the undelivered parts so the media can be re-sent; the source
+            // Keep the undelivered media parts so the media can be re-sent; the source
             // deletes its downloads only when every listener reports success.
-            this.logger.error(`Failed to forward message ${url}`, { url, keptFiles: filePartsToRemove });
+            const keptFiles = [
+                ...payload.mediaFiles.filter((file): file is string => typeof file === 'string'),
+                ...filePartsToRemove
+            ];
+            this.logger.error(`Failed to forward message ${url}`, { url, keptFiles });
             throw new Error(`Failed to forward message ${url}`);
         }
 
@@ -293,68 +297,80 @@ export default class DiscordClient {
         }
         embeds.push(firstEmbed);
 
-        const chunkSize = 4;
-        for (let i = 0; i < mediaFiles.length; i += chunkSize) {
-            const chunk = mediaFiles.slice(i, i + chunkSize);
+        try {
+            const chunkSize = 4;
+            for (let i = 0; i < mediaFiles.length; i += chunkSize) {
+                const chunk = mediaFiles.slice(i, i + chunkSize);
 
-            for (const mediaFile of chunk) {
-                if (mediaFile instanceof AttachmentBuilder) {
-                    // Pre-built attachment: count its bytes when known (a stream's size is not).
-                    const bytes = Buffer.isBuffer(mediaFile.attachment) ? mediaFile.attachment.length : 0;
+                for (const mediaFile of chunk) {
+                    if (mediaFile instanceof AttachmentBuilder) {
+                        // Pre-built attachment: count its bytes when known (a stream's size is not).
+                        const bytes = Buffer.isBuffer(mediaFile.attachment) ? mediaFile.attachment.length : 0;
 
-                    if (chunkFullFor(bytes)) {
-                        startNewChunk();
-                    }
-
-                    files.push(mediaFile);
-                    chunkBytes += bytes;
-
-                    continue;
-                }
-
-                if (mediaFile.endsWith('.mp4')) {
-                    const {
-                        files: videoFiles,
-                        sizes,
-                        remove,
-                        failed: videoFailed
-                    } = await this.prepareVideo(mediaFile, payload);
-                    failed = failed || videoFailed;
-
-                    for (const [n, videoFile] of videoFiles.entries()) {
-                        if (chunkFullFor(sizes[n])) {
+                        if (chunkFullFor(bytes)) {
                             startNewChunk();
                         }
 
-                        files.push(videoFile);
-                        chunkBytes += sizes[n];
+                        files.push(mediaFile);
+                        chunkBytes += bytes;
+
+                        continue;
                     }
 
-                    filePartsToRemove.push(...remove);
+                    if (mediaFile.endsWith('.mp4')) {
+                        const {
+                            files: videoFiles,
+                            sizes,
+                            remove,
+                            failed: videoFailed
+                        } = await this.prepareVideo(mediaFile, payload);
+                        failed = failed || videoFailed;
 
-                    continue;
-                }
+                        for (const [n, videoFile] of videoFiles.entries()) {
+                            if (chunkFullFor(sizes[n])) {
+                                startNewChunk();
+                            }
 
-                if (IMAGE_EXTENSIONS.has(path.extname(mediaFile).toLowerCase())) {
-                    const imageBytes = fs.statSync(mediaFile).size;
-
-                    if (embeds.length >= MAX_EMBEDS_PER_MESSAGE || chunkFullFor(imageBytes)) {
-                        startNewChunk();
-                    }
-
-                    chunkBytes += imageBytes;
-
-                    embeds.push({
-                        color,
-                        url: url + '#' + (i === 0 ? '' : i),
-                        description: '',
-                        image: {
-                            url: `attachment://${path.basename(mediaFile)}`
+                            files.push(videoFile);
+                            chunkBytes += sizes[n];
                         }
-                    });
-                    files.push(mediaFile);
+
+                        filePartsToRemove.push(...remove);
+
+                        continue;
+                    }
+
+                    if (IMAGE_EXTENSIONS.has(path.extname(mediaFile).toLowerCase())) {
+                        const imageBytes = fs.statSync(mediaFile).size;
+
+                        if (embeds.length >= MAX_EMBEDS_PER_MESSAGE || chunkFullFor(imageBytes)) {
+                            startNewChunk();
+                        }
+
+                        chunkBytes += imageBytes;
+
+                        embeds.push({
+                            color,
+                            url: url + '#' + (i === 0 ? '' : i),
+                            description: '',
+                            image: {
+                                url: `attachment://${path.basename(mediaFile)}`
+                            }
+                        });
+                        files.push(mediaFile);
+                    }
                 }
             }
+        } catch (error) {
+            for (const file of filePartsToRemove) {
+                try {
+                    await fs.remove(file);
+                } catch {
+                    // keep the original error
+                }
+            }
+
+            throw error;
         }
 
         return { embedsChunks, filesChunks, filePartsToRemove, failed };
@@ -387,7 +403,17 @@ export default class DiscordClient {
                 this.emitStatus(statusTarget, { stage: 'converting' });
                 videoFile = `${this.config.dataDir}/convert/${path.parse(mediaFile).name}-h264.mp4`;
 
-                await new MediaConvert(this.config, this.logger).setSrc(mediaFile).setDst(videoFile).convert();
+                try {
+                    await new MediaConvert(this.config, this.logger).setSrc(mediaFile).setDst(videoFile).convert();
+                } catch (error) {
+                    try {
+                        await fs.remove(videoFile);
+                    } catch {
+                        // keep the original conversion error
+                    }
+                    throw error;
+                }
+
                 remove.push(videoFile);
 
                 fSize = parseFloat((fs.statSync(videoFile).size / (1024 * 1024)).toFixed(2));

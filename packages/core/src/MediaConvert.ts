@@ -88,42 +88,58 @@ export default class MediaConvert {
         let currentDuration = 0;
 
         const resultFiles: string[] = [];
+        let currentFile: string | undefined;
 
-        while (currentDuration < totalDuration) {
-            const nextFileName = `${this.config.dataDir}/convert/${basename}-${i}.${extension}`;
+        try {
+            while (currentDuration < totalDuration) {
+                const nextFileName = `${this.config.dataDir}/convert/${basename}-${i}.${extension}`;
+                currentFile = nextFileName;
 
-            await this.splitVideoPart(this.src, currentDuration, nextFileName);
+                await this.splitVideoPart(this.src, currentDuration, nextFileName);
 
-            const partDuration: number = await MediaConvert.getDuration(nextFileName);
+                const partDuration: number = await MediaConvert.getDuration(nextFileName);
 
-            this.logger.debug(`Duration of ${nextFileName}: ${partDuration}`);
-            this.logger.debug(`Part No. ${i} starts at ${currentDuration}`);
+                this.logger.debug(`Duration of ${nextFileName}: ${partDuration}`);
+                this.logger.debug(`Part No. ${i} starts at ${currentDuration}`);
 
-            if (partDuration <= 0) {
-                // With no good parts yet, the source itself is unreadable.
-                if (resultFiles.length === 0) {
-                    throw new Error(`Unable to split ${nextFileName}: ffprobe reported a non-positive duration`);
+                if (partDuration <= 0) {
+                    // With no good parts yet, the source itself is unreadable.
+                    if (resultFiles.length === 0) {
+                        throw new Error(`Unable to split ${nextFileName}: ffprobe reported a non-positive duration`);
+                    }
+
+                    // EOF landed exactly on the size cap: the previous parts already hold
+                    // the whole video, and this attempt produced an empty file.
+                    unlinkSync(nextFileName);
+                    currentFile = undefined;
+                    break;
                 }
 
-                // EOF landed exactly on the size cap: the previous parts already hold
-                // the whole video, and this attempt produced an empty file.
-                unlinkSync(nextFileName);
-                break;
+                currentDuration += partDuration;
+
+                resultFiles.push(nextFileName);
+                currentFile = undefined;
+
+                // A part that hit the -fs cap comes out at (or just over) MAX_PART_SIZE_BYTES;
+                // one under the cap means ffmpeg exhausted the input, so this is the last part —
+                // regardless of the duration arithmetic, which trusts the source's metadata and
+                // rounds to frame boundaries.
+                if (statSync(nextFileName).size < MAX_PART_SIZE_BYTES) {
+                    break;
+                }
+
+                i++;
+            }
+        } catch (error) {
+            for (const file of [...resultFiles, ...(currentFile ? [currentFile] : [])]) {
+                try {
+                    unlinkSync(file);
+                } catch {
+                    // already gone
+                }
             }
 
-            currentDuration += partDuration;
-
-            resultFiles.push(nextFileName);
-
-            // A part that hit the -fs cap comes out at (or just over) MAX_PART_SIZE_BYTES;
-            // one under the cap means ffmpeg exhausted the input, so this is the last part —
-            // regardless of the duration arithmetic, which trusts the source's metadata and
-            // rounds to frame boundaries.
-            if (statSync(nextFileName).size < MAX_PART_SIZE_BYTES) {
-                break;
-            }
-
-            i++;
+            throw error;
         }
 
         return resultFiles;

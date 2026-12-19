@@ -174,6 +174,19 @@ describe('DiscordClient.prepareVideo', () => {
             expect.anything()
         );
     });
+
+    test('removes the partial output when transcoding fails', async () => {
+        statSync.mockReturnValue(mb(3));
+        mocks.getCodec.mockResolvedValue('hevc');
+        mocks.instance.convert.mockRejectedValue(new Error('boom'));
+
+        const { files, remove, failed } = await client.prepareVideo('/data/telegram_media/clip.mp4');
+
+        expect(fs.remove).toHaveBeenCalledWith('/mock/data/dir/convert/clip-h264.mp4');
+        expect(files).toEqual([]);
+        expect(remove).toEqual([]);
+        expect(failed).toBe(true);
+    });
 });
 
 describe('DiscordClient.buildChunks', () => {
@@ -245,6 +258,21 @@ describe('DiscordClient.buildChunks', () => {
         const chunks = await client.buildChunks(payload(builders));
 
         expect(chunks.filesChunks.map(files => files.length)).toEqual([10, 1]);
+    });
+
+    test('removes created video parts when chunk building fails mid-way', async () => {
+        statSync.mockImplementation((file: string) => {
+            if (file.endsWith('.mp4')) return mb(20);
+            if (file.includes('/convert/')) return mb(9);
+            throw new Error('missing image');
+        });
+        mocks.instance.splitBySize.mockResolvedValue(['/mock/data/dir/convert/v-1.mp4']);
+
+        await expect(
+            client.buildChunks(payload(['/data/telegram_media/v.mp4', '/data/telegram_media/missing.jpeg']))
+        ).rejects.toThrow('missing image');
+
+        expect(fs.remove).toHaveBeenCalledWith('/mock/data/dir/convert/v-1.mp4');
     });
 
     test('uses the payload url for the embed', async () => {
@@ -457,6 +485,21 @@ describe('DiscordClient status emissions', () => {
         const onStatus = vi.fn();
         await expect(client.postMessage(payload([], { onStatus }))).rejects.toThrow('Failed to forward message');
         expect(onStatus).toHaveBeenCalledWith({ stage: 'failed', reason: 'Discord forwarding error' });
+    });
+
+    test('logs source media and derived parts as kept when forwarding fails', async () => {
+        statSync.mockReturnValue(mb(1));
+        const send = vi.fn().mockRejectedValue(new Error('boom'));
+        vi.spyOn(client, 'getChannel').mockResolvedValue({ send } as never);
+
+        await expect(client.postMessage(payload(['/data/telegram_media/a.jpeg']))).rejects.toThrow(
+            'Failed to forward message'
+        );
+
+        expect(mockLogger.error).toHaveBeenCalledWith('Failed to forward message https://t.me/mychan/42', {
+            url: 'https://t.me/mychan/42',
+            keptFiles: ['/data/telegram_media/a.jpeg']
+        });
     });
 });
 
