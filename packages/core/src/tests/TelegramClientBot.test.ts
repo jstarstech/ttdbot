@@ -457,6 +457,53 @@ describe('TelegramClientBot media cleanup', () => {
     });
 });
 
+describe('TelegramClientBot.init login', () => {
+    function makeBot(client: unknown): TelegramClientBot {
+        const bot = Object.create(TelegramClientBot.prototype) as TelegramClientBot;
+        bot['config'] = mockConfig;
+        bot['logger'] = mockLogger;
+        bot['client'] = client as never;
+        return bot;
+    }
+
+    test('fails with a clear error instead of prompting when stdin is not a TTY', async () => {
+        const params = { phoneNumber: vi.fn(), password: vi.fn(), phoneCode: vi.fn() };
+        const bot = makeBot({
+            setLogLevel: vi.fn(),
+            addEventHandler: vi.fn(),
+            start: vi.fn().mockImplementation(async (options: typeof params) => {
+                Object.assign(params, options);
+            })
+        });
+
+        const original = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY');
+        Object.defineProperty(process.stdin, 'isTTY', { value: false, configurable: true });
+
+        try {
+            await (bot as any).init();
+
+            for (const callback of [params.phoneNumber, params.password, params.phoneCode]) {
+                await expect(callback()).rejects.toThrow(/stdin is not a TTY.*session_name/s);
+            }
+        } finally {
+            if (original) {
+                Object.defineProperty(process.stdin, 'isTTY', original);
+            } else {
+                delete (process.stdin as { isTTY?: boolean }).isTTY;
+            }
+        }
+    });
+
+    test('starts without touching login callbacks when the session is authorized', async () => {
+        const start = vi.fn().mockResolvedValue(undefined);
+        const bot = makeBot({ setLogLevel: vi.fn(), addEventHandler: vi.fn(), start });
+
+        await (bot as any).init();
+
+        expect(start).toHaveBeenCalledTimes(1);
+    });
+});
+
 describe('TelegramClientBot.downloadMedia', () => {
     const open = fs.open as unknown as ReturnType<typeof vi.fn>;
     const rm = fs.rm as unknown as ReturnType<typeof vi.fn>;

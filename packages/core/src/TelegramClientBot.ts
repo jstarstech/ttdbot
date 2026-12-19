@@ -30,6 +30,15 @@ class FileSink {
     }
 }
 
+/** Interactive login needs a terminal; inside Docker stdin is not a TTY and prompts would hang. */
+function assertInteractiveTty(): void {
+    if (!process.stdin.isTTY) {
+        throw new Error(
+            'Telegram session is not authorized and stdin is not a TTY — run the login locally once and put the StringSession into config.yml "session_name"'
+        );
+    }
+}
+
 class CustomLogger extends Logger {
     private readonly logger: winston.Logger;
 
@@ -141,6 +150,8 @@ export default class TelegramClientBot extends TelegramSource {
 
         return this.client.start({
             phoneNumber: async () => {
+                assertInteractiveTty();
+
                 const response = await prompts({
                     type: 'text',
                     name: 'phoneNumber',
@@ -150,6 +161,8 @@ export default class TelegramClientBot extends TelegramSource {
                 return response.phoneNumber;
             },
             password: async () => {
+                assertInteractiveTty();
+
                 const response = await prompts({
                     type: 'text',
                     name: 'password',
@@ -159,6 +172,8 @@ export default class TelegramClientBot extends TelegramSource {
                 return response.password;
             },
             phoneCode: async () => {
+                assertInteractiveTty();
+
                 const response = await prompts({
                     type: 'text',
                     name: 'phoneCode',
