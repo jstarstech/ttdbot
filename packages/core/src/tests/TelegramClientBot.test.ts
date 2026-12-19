@@ -6,7 +6,7 @@ import { Config } from '../Config.js';
 import winston from 'winston';
 
 vi.mock('node:fs/promises', () => ({
-    default: { writeFile: vi.fn(), rm: vi.fn() }
+    default: { open: vi.fn(), rm: vi.fn() }
 }));
 
 const mockConfig: Config = {
@@ -278,7 +278,8 @@ describe('TelegramClientBot media cleanup', () => {
 });
 
 describe('TelegramClientBot.downloadMedia', () => {
-    const writeFile = fs.writeFile as unknown as ReturnType<typeof vi.fn>;
+    const open = fs.open as unknown as ReturnType<typeof vi.fn>;
+    const rm = fs.rm as unknown as ReturnType<typeof vi.fn>;
 
     function makeBot(client: unknown): TelegramClientBot {
         const bot = Object.create(TelegramClientBot.prototype) as TelegramClientBot;
@@ -289,53 +290,86 @@ describe('TelegramClientBot.downloadMedia', () => {
     }
 
     const newGrouped = () => ({ events: [], mediaFiles: [] as string[], timeout: null });
+    let handle: { writeFile: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> };
+
+    type OutputParams = { outputFile?: { write(chunk: Uint8Array): Promise<void> } };
 
     beforeEach(() => {
         vi.clearAllMocks();
+        handle = { writeFile: vi.fn().mockResolvedValue(undefined), close: vi.fn().mockResolvedValue(undefined) };
+        open.mockResolvedValue(handle);
+        rm.mockResolvedValue(undefined);
     });
 
-    test('writes a downloaded photo to telegram_media and records its path', async () => {
-        const bot = makeBot({ downloadMedia: vi.fn().mockResolvedValue(Buffer.from('img')) });
+    test('streams a downloaded photo into telegram_media and records its path', async () => {
+        const downloadMedia = vi.fn().mockImplementation(async (_msg: unknown, params: OutputParams) => {
+            await params.outputFile?.write(Buffer.from('img'));
+        });
+        const bot = makeBot({ downloadMedia });
         const grouped = newGrouped();
 
         await (bot as any).downloadMedia({ message: { id: 1, photo: {} } }, grouped);
 
-        expect(writeFile).toHaveBeenCalledTimes(1);
-        const [writtenPath, data] = writeFile.mock.calls[0];
+        const [writtenPath] = open.mock.calls[0];
         expect(writtenPath).toMatch(/^\/mock\/data\/dir\/telegram_media\/[0-9A-Z]{35}\.jpeg$/);
-        expect(data).toBeInstanceOf(Uint8Array);
+        expect(open).toHaveBeenCalledWith(writtenPath, 'w');
+        expect(handle.writeFile).toHaveBeenCalledWith(Buffer.from('img'));
+        expect(handle.close).toHaveBeenCalled();
         expect(grouped.mediaFiles).toEqual([writtenPath]);
     });
 
-    test('writes a downloaded video as an mp4', async () => {
-        const bot = makeBot({ downloadMedia: vi.fn().mockResolvedValue(Buffer.from('vid')) });
+    test('streams a downloaded video as an mp4', async () => {
+        const downloadMedia = vi.fn().mockImplementation(async (_msg: unknown, params: OutputParams) => {
+            await params.outputFile?.write(Buffer.from('vid'));
+        });
+        const bot = makeBot({ downloadMedia });
         const grouped = newGrouped();
 
         await (bot as any).downloadMedia({ message: { id: 2, video: {} } }, grouped);
 
-        const [writtenPath] = writeFile.mock.calls[0];
+        const [writtenPath] = open.mock.calls[0];
         expect(writtenPath).toMatch(/^\/mock\/data\/dir\/telegram_media\/[0-9A-Z]{35}\.mp4$/);
         expect(grouped.mediaFiles).toEqual([writtenPath]);
     });
 
-    test('writes a non-Buffer payload as-is', async () => {
-        const bot = makeBot({ downloadMedia: vi.fn().mockResolvedValue('rawdata') });
+    test('removes the partial file and logs when the download fails', async () => {
+        const bot = makeBot({ downloadMedia: vi.fn().mockRejectedValue(new Error('network')) });
         const grouped = newGrouped();
 
         await (bot as any).downloadMedia({ message: { id: 3, video: {} } }, grouped);
 
-        const [, data] = writeFile.mock.calls[0];
-        expect(data).toBe('rawdata');
+        const [writtenPath] = open.mock.calls[0];
+        expect(grouped.mediaFiles).toEqual([]);
+        expect(rm).toHaveBeenCalledWith(writtenPath, { force: true });
+        expect(mockLogger.error).toHaveBeenCalledWith(
+            'Failed to download media',
+            expect.objectContaining({ messageId: 3, error: expect.any(Error) })
+        );
     });
 
-    test('logs and skips when no media could be downloaded', async () => {
+    test('skips the download entirely for messages without photo or video', async () => {
+        const downloadMedia = vi.fn();
+        const bot = makeBot({ downloadMedia });
+        const grouped = newGrouped();
+
+        await (bot as any).downloadMedia({ message: { id: 4, message: 'text only' } }, grouped);
+
+        expect(downloadMedia).not.toHaveBeenCalled();
+        expect(open).not.toHaveBeenCalled();
+        expect(grouped.mediaFiles).toEqual([]);
+    });
+
+    test('logs and skips when no media bytes were downloaded', async () => {
         const bot = makeBot({ downloadMedia: vi.fn().mockResolvedValue(undefined) });
         const grouped = newGrouped();
 
         await (bot as any).downloadMedia({ message: { id: 7, photo: {} } }, grouped);
 
-        expect(writeFile).not.toHaveBeenCalled();
         expect(grouped.mediaFiles).toEqual([]);
-        expect(mockLogger.error).toHaveBeenCalledWith('Failed to download media', { messageId: 7 });
+        expect(rm).toHaveBeenCalledWith(expect.stringMatching(/\.jpeg$/), { force: true });
+        expect(mockLogger.error).toHaveBeenCalledWith(
+            'Failed to download media',
+            expect.objectContaining({ messageId: 7 })
+        );
     });
 });

@@ -67,16 +67,8 @@ export default abstract class TelegramSource extends EventEmitter {
         }
     }
 
-    /** Writes downloaded bytes to `dataDir/telegram_media` with a random name; returns the path. */
-    protected async saveMediaFile(ext: MediaExtension, data: Buffer | string): Promise<string> {
-        const file = `${this.config.dataDir}/telegram_media/${randomName()}.${ext}`;
-
-        if (Buffer.isBuffer(data)) {
-            await fs.writeFile(file, new Uint8Array(data));
-        } else {
-            await fs.writeFile(file, data);
-        }
-
-        return file;
+    /** Path for a new downloaded file in `dataDir/telegram_media` with a random name. */
+    protected newMediaFilePath(ext: MediaExtension): string {
+        return `${this.config.dataDir}/telegram_media/${randomName()}.${ext}`;
     }
 }

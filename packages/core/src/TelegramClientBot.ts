@@ -1,3 +1,5 @@
+import fs from 'node:fs/promises';
+import type { FileHandle } from 'node:fs/promises';
 import prompts from 'prompts';
 import { Api, TelegramClient } from 'telegram';
 import { DownloadMediaInterface } from 'telegram/client/downloads.js';
@@ -8,7 +10,25 @@ import winston from 'winston';
 import { Config } from './Config.js';
 import _logger from './Logger.js';
 import TelegramSource from './TelegramSource.js';
-import { eventsGrouped, eventsGroupedResult, ForwardPayload } from './types.js';
+import { eventsGrouped, eventsGroupedResult, ForwardPayload, MediaExtension } from './types.js';
+
+/** Backpressure-aware sink for gramjs downloads: writes each chunk straight to the file handle. */
+class FileSink {
+    private closed: Promise<void> | undefined;
+    bytesWritten = 0;
+
+    constructor(private readonly handle: FileHandle) {}
+
+    async write(chunk: Uint8Array): Promise<void> {
+        await this.handle.writeFile(chunk);
+        this.bytesWritten += chunk.length;
+    }
+
+    close(): Promise<void> {
+        this.closed ??= this.handle.close().catch(() => {});
+        return this.closed;
+    }
+}
 
 class CustomLogger extends Logger {
     private readonly logger: winston.Logger;
@@ -151,19 +171,30 @@ export default class TelegramClientBot extends TelegramSource {
     }
 
     async downloadMedia(event: NewMessageEvent, eventsGrouped: eventsGrouped | eventsGroupedResult) {
-        const buffer = await this.client.downloadMedia(event.message, <DownloadMediaInterface>{ workers: 1 });
+        const msg = event.message;
+        const ext: MediaExtension | undefined = msg.photo ? 'jpeg' : msg.video ? 'mp4' : undefined;
 
-        if (!buffer) {
-            this.logger.error('Failed to download media', { messageId: event.message.id });
+        if (ext === undefined) {
             return;
         }
 
-        if (event.message.photo) {
-            eventsGrouped.mediaFiles.push(await this.saveMediaFile('jpeg', buffer));
-        }
+        const file = this.newMediaFilePath(ext);
+        let sink: FileSink | undefined;
 
-        if (event.message.video) {
-            eventsGrouped.mediaFiles.push(await this.saveMediaFile('mp4', buffer));
+        try {
+            sink = new FileSink(await fs.open(file, 'w'));
+            await this.client.downloadMedia(msg, { outputFile: sink } as DownloadMediaInterface);
+
+            if (sink.bytesWritten === 0) {
+                throw new Error('downloaded media is empty');
+            }
+
+            await sink.close();
+            eventsGrouped.mediaFiles.push(file);
+        } catch (error) {
+            await sink?.close();
+            await fs.rm(file, { force: true }).catch(() => {});
+            this.logger.error('Failed to download media', { messageId: msg.id, error });
         }
     }
 

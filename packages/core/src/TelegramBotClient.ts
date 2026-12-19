@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import type { FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 import { Bot, Context } from 'grammy';
 import winston from 'winston';
@@ -38,10 +39,11 @@ export type DownloadResult =
     | { status: 'none' }
     | { status: 'failed'; kind: string }; // supported type whose getFile/fetch threw
 
-async function downloadUrl(url: string, idleTimeoutMs: number = DOWNLOAD_IDLE_TIMEOUT_MS): Promise<Buffer> {
+async function downloadUrl(url: string, dest: string, idleTimeoutMs: number = DOWNLOAD_IDLE_TIMEOUT_MS): Promise<void> {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    let handle: FileHandle | undefined;
 
     const arm = () => {
         clearTimeout(timer);
@@ -61,13 +63,15 @@ async function downloadUrl(url: string, idleTimeoutMs: number = DOWNLOAD_IDLE_TI
             throw new Error(`file download failed: ${response.status}`);
         }
 
+        handle = await fs.open(dest, 'w');
+
         if (!response.body) {
             // Fallback for fetch implementations that expose only arrayBuffer().
-            return Buffer.from(await response.arrayBuffer());
+            await handle.writeFile(Buffer.from(await response.arrayBuffer()));
+            return;
         }
 
         reader = response.body.getReader();
-        const chunks: Uint8Array[] = [];
 
         for (;;) {
             arm();
@@ -77,12 +81,10 @@ async function downloadUrl(url: string, idleTimeoutMs: number = DOWNLOAD_IDLE_TI
                 break;
             }
 
-            chunks.push(value);
+            await handle.writeFile(value);
         }
 
         controller.signal.throwIfAborted();
-
-        return Buffer.concat(chunks);
     } catch (error) {
         if (controller.signal.aborted) {
             throw new Error(`file download stalled for more than ${idleTimeoutMs} ms`, { cause: error });
@@ -90,6 +92,7 @@ async function downloadUrl(url: string, idleTimeoutMs: number = DOWNLOAD_IDLE_TI
         throw error;
     } finally {
         clearTimeout(timer);
+        await handle?.close().catch(() => undefined);
     }
 }
 
@@ -429,6 +432,7 @@ export default class TelegramBotClient extends TelegramSource {
 
         const { ext, fileId } = classification;
         const mediaName = ext === 'mp4' ? 'video' : 'photo';
+        const dest = this.newMediaFilePath(ext);
 
         try {
             const file = await ctx.api.getFile(fileId);
@@ -438,15 +442,18 @@ export default class TelegramBotClient extends TelegramSource {
                 return { status: 'failed', kind: mediaName };
             }
 
-            return { status: 'ok', file: await this.saveMediaFile(ext, await this.fetchFileBytes(file.file_path)) };
+            await this.fetchFileTo(file.file_path, dest);
+
+            return { status: 'ok', file: dest };
         } catch (error) {
+            await fs.rm(dest, { force: true }).catch(() => undefined);
             const reason = error instanceof Error ? error.message : String(error);
             this.logger.error(`Failed to download bot media (${ext}): ${reason}`);
             return { status: 'failed', kind: mediaName };
         }
     }
 
-    private async fetchFileBytes(filePath: string): Promise<Buffer> {
+    private async fetchFileTo(filePath: string, dest: string): Promise<void> {
         // A --local Bot API server returns an absolute in-container path (its data dir).
         if (path.isAbsolute(filePath)) {
             const serverDir = this.config.bot?.api_server_dir;
@@ -455,14 +462,16 @@ export default class TelegramBotClient extends TelegramSource {
             // Served over HTTP by a sidecar (nginx): strip the data-dir prefix and fetch.
             if (serverDir && filesUrl) {
                 const rel = path.relative(serverDir, filePath);
-                return downloadUrl(`${filesUrl.replace(/\/+$/, '')}/${rel}`);
+                await downloadUrl(`${filesUrl.replace(/\/+$/, '')}/${rel}`, dest);
+                return;
             }
 
             // Otherwise the app shares the server's filesystem (e.g. both in Docker).
-            return fs.readFile(filePath);
+            await fs.copyFile(filePath, dest);
+            return;
         }
 
         // Cloud or non-local server: download from the standard /file path.
-        return downloadUrl(`${this.apiRoot}/file/bot${this.token}/${filePath}`);
+        await downloadUrl(`${this.apiRoot}/file/bot${this.token}/${filePath}`, dest);
     }
 }

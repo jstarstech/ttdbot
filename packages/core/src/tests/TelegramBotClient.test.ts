@@ -6,7 +6,7 @@ import { ForwardPayload } from '../types.js';
 import winston from 'winston';
 
 vi.mock('node:fs/promises', () => ({
-    default: { writeFile: vi.fn(), rm: vi.fn() }
+    default: { open: vi.fn(), copyFile: vi.fn(), rm: vi.fn() }
 }));
 
 const mockLogger = {
@@ -122,10 +122,15 @@ describe('TelegramBotClient allowlist', () => {
 });
 
 describe('TelegramBotClient.downloadMedia', () => {
-    const writeFile = fs.writeFile as unknown as ReturnType<typeof vi.fn>;
+    const open = fs.open as unknown as ReturnType<typeof vi.fn>;
+    const rm = fs.rm as unknown as ReturnType<typeof vi.fn>;
+    let handle: { writeFile: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> };
 
     beforeEach(() => {
         vi.clearAllMocks();
+        handle = { writeFile: vi.fn().mockResolvedValue(undefined), close: vi.fn().mockResolvedValue(undefined) };
+        open.mockResolvedValue(handle);
+        rm.mockResolvedValue(undefined);
     });
 
     afterEach(() => {
@@ -133,7 +138,7 @@ describe('TelegramBotClient.downloadMedia', () => {
         vi.unstubAllGlobals();
     });
 
-    test('downloads the largest photo and saves it', async () => {
+    test('streams the largest photo into a file and saves it', async () => {
         const bot = makeBot();
         const getFile = vi.fn().mockResolvedValue({ file_path: 'photos/file.jpg' });
         vi.stubGlobal(
@@ -151,7 +156,32 @@ describe('TelegramBotClient.downloadMedia', () => {
             status: 'ok',
             file: expect.stringMatching(/^\/mock\/data\/dir\/telegram_media\/[0-9A-Z]{35}\.jpeg$/)
         });
-        expect(writeFile).toHaveBeenCalledTimes(1);
+        expect(open).toHaveBeenCalledWith(result.file, 'w');
+        expect(handle.writeFile).toHaveBeenCalledTimes(1);
+        expect(handle.close).toHaveBeenCalledTimes(1);
+    });
+
+    test('streams response chunks into the file without buffering the whole response', async () => {
+        const bot = makeBot();
+        const getFile = vi.fn().mockResolvedValue({ file_path: 'videos/file.mp4' });
+        const body = new ReadableStream({
+            start(controller) {
+                controller.enqueue(new Uint8Array([1, 2]));
+                controller.enqueue(new Uint8Array([3]));
+                controller.close();
+            }
+        });
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body, { status: 200 })));
+
+        const result = await (bot as any).downloadMedia({
+            msg: { video: { file_id: 'v' } },
+            api: { getFile }
+        });
+
+        expect(result).toEqual({ status: 'ok', file: expect.stringMatching(/\.mp4$/) });
+        expect(handle.writeFile).toHaveBeenCalledTimes(2);
+        expect(handle.writeFile.mock.calls[0][0]).toEqual(new Uint8Array([1, 2]));
+        expect(handle.writeFile.mock.calls[1][0]).toEqual(new Uint8Array([3]));
     });
 
     test('returns failed and logs when getFile rejects (e.g. over 20 MB on cloud)', async () => {
@@ -164,7 +194,7 @@ describe('TelegramBotClient.downloadMedia', () => {
         });
 
         expect(result).toEqual({ status: 'failed', kind: 'video' });
-        expect(writeFile).not.toHaveBeenCalled();
+        expect(open).not.toHaveBeenCalled();
         expect(mockLogger.error).toHaveBeenCalled();
     });
 
@@ -282,6 +312,7 @@ describe('TelegramBotClient.downloadMedia', () => {
 
         await expect(pending).resolves.toEqual({ status: 'failed', kind: 'photo' });
         expect(mockLogger.error).toHaveBeenCalledWith(expect.stringContaining('Failed to download bot media (jpeg)'));
+        expect(rm).toHaveBeenCalledWith(expect.stringMatching(/\.jpeg$/), { force: true });
     });
 
     test('fails instead of hanging when the response body stalls', async () => {
@@ -298,6 +329,7 @@ describe('TelegramBotClient.downloadMedia', () => {
         await vi.advanceTimersByTimeAsync(30_000);
 
         await expect(pending).resolves.toEqual({ status: 'failed', kind: 'photo' });
+        expect(rm).toHaveBeenCalledWith(expect.stringMatching(/\.jpeg$/), { force: true });
     });
 
     test('returns none when the message has no media', async () => {
