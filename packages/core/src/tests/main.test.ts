@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
     logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
     initUserSource: vi.fn(),
     initBotSource: vi.fn(),
+    removeStaleMedia: vi.fn(),
     config: {
         dataDir: './data',
         logLevel: 'info',
@@ -24,6 +25,12 @@ vi.mock('fs-extra', () => ({
 vi.mock('../Logger', () => ({
     default: mocks.logger,
     configureLogger: vi.fn()
+}));
+
+vi.mock('../Housekeeping', () => ({
+    DEFAULT_MEDIA_RETENTION_HOURS: 24,
+    MEDIA_RETENTION_SWEEP_INTERVAL_MS: 3_600_000,
+    removeStaleMedia: mocks.removeStaleMedia
 }));
 
 vi.mock('../DiscordClient', () => ({
@@ -51,8 +58,15 @@ vi.mock('../TelegramBotClient', () => ({
 
 describe('main', () => {
     test('starts the user-account source when the optional bot source is misconfigured', async () => {
+        mocks.removeStaleMedia.mockResolvedValue(undefined);
+
         await import('../main');
 
+        expect(mocks.removeStaleMedia).toHaveBeenCalledWith(
+            ['/tmp/ttdbot/data/telegram_media', '/tmp/ttdbot/data/convert'],
+            24 * 60 * 60 * 1000,
+            mocks.logger
+        );
         expect(mocks.initUserSource).toHaveBeenCalledTimes(1);
         expect(mocks.initBotSource).not.toHaveBeenCalled();
         expect(mocks.logger.error).toHaveBeenCalledWith(

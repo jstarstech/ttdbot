@@ -1,6 +1,9 @@
 dataDir: "data"
 logLevel: "info"
 
+# How many hours to keep undelivered/partial media before cleanup (default 24).
+# media_retention_hours: 24
+
 # Telegram API id. Read more here: https://core.telegram.org/api/obtaining_api_id
 api_id: 0
 

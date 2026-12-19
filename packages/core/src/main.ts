@@ -2,8 +2,9 @@ import fs from 'fs-extra';
 import path from 'node:path';
 import { loadConfig, workspaceRoot } from './Config.js';
 import DiscordClient from './DiscordClient.js';
+import { DEFAULT_MEDIA_RETENTION_HOURS, MEDIA_RETENTION_SWEEP_INTERVAL_MS, removeStaleMedia } from './Housekeeping.js';
 import logger, { configureLogger } from './Logger.js';
-import TelegramSource from './TelegramSource.js';
+import TelegramSource, { isForwardQueueBusy } from './TelegramSource.js';
 import TelegramClientBot from './TelegramClientBot.js';
 import TelegramBotClient from './TelegramBotClient.js';
 
@@ -19,6 +20,20 @@ try {
     configureLogger(config);
 
     logger.info(`Data directory ${config.dataDir}`);
+
+    const mediaDirs = [config.dataDir + '/telegram_media', config.dataDir + '/convert'];
+    const retentionMs = (config.media_retention_hours ?? DEFAULT_MEDIA_RETENTION_HOURS) * 60 * 60 * 1000;
+
+    await removeStaleMedia(mediaDirs, retentionMs, logger);
+
+    setInterval(() => {
+        if (isForwardQueueBusy()) {
+            logger.debug('Skipping stale media sweep while forwarding is busy');
+            return;
+        }
+
+        void removeStaleMedia(mediaDirs, retentionMs, logger);
+    }, MEDIA_RETENTION_SWEEP_INTERVAL_MS).unref();
 
     const discordClient = new DiscordClient(config);
     await discordClient.init();

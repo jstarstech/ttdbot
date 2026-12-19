@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import fs from 'node:fs/promises';
-import TelegramSource, { enqueueForward, forwardQueueIdle } from '../TelegramSource';
+import TelegramSource, { enqueueForward, forwardQueueIdle, isForwardQueueBusy } from '../TelegramSource';
 import { Config } from '../Config.js';
 import { ForwardPayload } from '../types.js';
 import winston from 'winston';
@@ -127,5 +127,38 @@ describe('forward queue', () => {
         await expect(first).rejects.toThrow('boom');
         await second;
         expect(ran).toBe(true);
+    });
+
+    test('reports busy while queued or running and clears after completion', async () => {
+        expect(isForwardQueueBusy()).toBe(false);
+
+        let release!: () => void;
+        const first = enqueueForward(
+            () =>
+                new Promise<void>(resolve => {
+                    release = resolve;
+                })
+        );
+        const second = enqueueForward(async () => {});
+
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(isForwardQueueBusy()).toBe(true);
+
+        release();
+        await Promise.all([first, second]);
+        await forwardQueueIdle();
+
+        expect(isForwardQueueBusy()).toBe(false);
+    });
+
+    test('clears busy after a failing job', async () => {
+        const failing = enqueueForward(async () => {
+            throw new Error('boom');
+        });
+
+        await expect(failing).rejects.toThrow('boom');
+        await forwardQueueIdle();
+        expect(isForwardQueueBusy()).toBe(false);
     });
 });

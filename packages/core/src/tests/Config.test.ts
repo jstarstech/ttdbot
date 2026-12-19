@@ -104,4 +104,20 @@ user_client:
 
         await expect(loadConfig('/bad.yml')).rejects.toThrow(/bot\.allowed_user_ids/);
     });
+
+    test('accepts a positive integer media_retention_hours', async () => {
+        readFile.mockResolvedValue(`${validYaml}media_retention_hours: 72\n`);
+
+        const config = await loadConfig('/some/config.yml');
+
+        expect(config.media_retention_hours).toBe(72);
+    });
+
+    test('rejects invalid media_retention_hours', async () => {
+        readFile.mockResolvedValue(`${validYaml}media_retention_hours: 0\n`);
+        await expect(loadConfig('/bad.yml')).rejects.toThrow(/media_retention_hours/);
+
+        readFile.mockResolvedValue(`${validYaml}media_retention_hours: "24"\n`);
+        await expect(loadConfig('/bad.yml')).rejects.toThrow(/media_retention_hours/);
+    });
 });

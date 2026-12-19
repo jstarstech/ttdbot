@@ -52,6 +52,15 @@ function validateConfig(raw: unknown): Config {
         return String(value);
     });
 
+    if (
+        raw.media_retention_hours !== undefined &&
+        (typeof raw.media_retention_hours !== 'number' ||
+            !Number.isInteger(raw.media_retention_hours) ||
+            raw.media_retention_hours <= 0)
+    ) {
+        invalid('"media_retention_hours" must be a positive integer');
+    }
+
     const userClient = raw.user_client;
 
     if (userClient !== undefined && !isRecord(userClient)) {
@@ -126,6 +135,8 @@ function validateConfig(raw: unknown): Config {
 export interface Config {
     dataDir: string;
     logLevel: string;
+    /** Hours to keep undelivered/partial media in data/ before cleanup (default 24). */
+    media_retention_hours?: number;
     api_id: number;
     api_hash: string;
     discord_bot_token: string;
