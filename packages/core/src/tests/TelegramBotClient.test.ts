@@ -147,6 +147,7 @@ describe('TelegramBotClient allowlist', () => {
 describe('TelegramBotClient.downloadMedia', () => {
     const open = fs.open as unknown as ReturnType<typeof vi.fn>;
     const rm = fs.rm as unknown as ReturnType<typeof vi.fn>;
+    const copyFile = fs.copyFile as unknown as ReturnType<typeof vi.fn>;
     let handle: { writeFile: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> };
 
     beforeEach(() => {
@@ -154,6 +155,7 @@ describe('TelegramBotClient.downloadMedia', () => {
         handle = { writeFile: vi.fn().mockResolvedValue(undefined), close: vi.fn().mockResolvedValue(undefined) };
         open.mockResolvedValue(handle);
         rm.mockResolvedValue(undefined);
+        copyFile.mockResolvedValue(undefined);
     });
 
     afterEach(() => {
@@ -164,10 +166,10 @@ describe('TelegramBotClient.downloadMedia', () => {
     test('streams the largest photo into a file and saves it', async () => {
         const bot = makeBot();
         const getFile = vi.fn().mockResolvedValue({ file_path: 'photos/file.jpg' });
-        vi.stubGlobal(
-            'fetch',
-            vi.fn().mockResolvedValue({ ok: true, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer })
-        );
+        const fetchMock = vi
+            .fn()
+            .mockResolvedValue({ ok: true, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer });
+        vi.stubGlobal('fetch', fetchMock);
 
         const result = await (bot as any).downloadMedia({
             msg: { photo: [{ file_id: 'small' }, { file_id: 'large' }] },
@@ -175,6 +177,10 @@ describe('TelegramBotClient.downloadMedia', () => {
         });
 
         expect(getFile).toHaveBeenCalledWith('large');
+        expect(fetchMock).toHaveBeenCalledWith(
+            'https://api.telegram.org/file/botTEST_TOKEN/photos/file.jpg',
+            expect.objectContaining({ signal: expect.any(AbortSignal) })
+        );
         expect(result).toEqual({
             status: 'ok',
             file: expect.stringMatching(/^\/mock\/data\/dir\/telegram_media\/[0-9A-Z]{35}\.jpeg$/)
@@ -182,6 +188,24 @@ describe('TelegramBotClient.downloadMedia', () => {
         expect(open).toHaveBeenCalledWith(result.file, 'w');
         expect(handle.writeFile).toHaveBeenCalledTimes(1);
         expect(handle.close).toHaveBeenCalledTimes(1);
+    });
+
+    test.each([404, 500])('returns failed and removes the partial file on HTTP %i', async status => {
+        const bot = makeBot();
+        const getFile = vi.fn().mockResolvedValue({ file_path: 'photos/file.jpg' });
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('nope', { status })));
+
+        const result = await (bot as any).downloadMedia({
+            msg: { photo: [{ file_id: 'p' }] },
+            api: { getFile }
+        });
+
+        expect(result).toEqual({ status: 'failed', kind: 'photo' });
+        expect(open).not.toHaveBeenCalled();
+        expect(rm).toHaveBeenCalledWith(expect.stringMatching(/\.jpeg$/), { force: true });
+        expect(mockLogger.error).toHaveBeenCalledWith(
+            `Failed to download bot media (jpeg): file download failed: ${status}`
+        );
     });
 
     test('streams response chunks into the file without buffering the whole response', async () => {
@@ -290,6 +314,32 @@ describe('TelegramBotClient.downloadMedia', () => {
             expect.objectContaining({ signal: expect.any(AbortSignal) })
         );
         expect(result).toEqual({ status: 'ok', file: expect.stringMatching(/\.mp4$/) });
+    });
+
+    test('copies an absolute path from the shared filesystem without HTTP', async () => {
+        const bot = makeBot({
+            ...baseConfig,
+            bot: {
+                ...baseConfig.bot,
+                api_server_dir: '/var/lib/telegram-bot-api'
+            }
+        } as unknown as Config);
+        const source = '/var/lib/telegram-bot-api/TOK/videos/file_0.mp4';
+        const getFile = vi.fn().mockResolvedValue({ file_path: source });
+        const fetchMock = vi.fn();
+        vi.stubGlobal('fetch', fetchMock);
+
+        const result = await (bot as any).downloadMedia({
+            msg: { video: { file_id: 'v' } },
+            api: { getFile }
+        });
+
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(copyFile).toHaveBeenCalledWith(source, expect.stringMatching(/\.mp4$/));
+        expect(result).toEqual({
+            status: 'ok',
+            file: copyFile.mock.calls[0][1]
+        });
     });
 
     test('returns unsupported for a sticker', async () => {

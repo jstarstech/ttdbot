@@ -370,25 +370,4 @@ describe('MediaConvert', () => {
 
         expect(spawn.mock.calls[0][1]).not.toContain('-ss');
     });
-
-    // @TODO Enable these tests after adding source.mp4 file
-    /*     test('should get video duration', async () => {
-        const duration = await MediaConvert.getDuration('source.mp4');
-        expect(duration).toBe(60);
-        expect(execFile).toHaveBeenCalled();
-    });
-
-    test('should convert video', async () => {
-        mediaConvert.setSrc('source.mp4').setDst('destination.mp4');
-        const result = await mediaConvert.convert();
-        expect(result).toBe(true);
-        expect(execFile).toHaveBeenCalled();
-    }, 600000);
-
-    test('should split video by size', async () => {
-        mediaConvert.setSrc('source.mp4');
-        const result = await mediaConvert.splitBySize();
-        expect(result).toEqual(['/mock/data/dir/convert/source-1.mp4', '/mock/data/dir/convert/source-2.mp4']);
-        expect(exec).toHaveBeenCalledTimes(3); // 1 for getDuration and 2 for splitVideoPart
-    }); */
 });
