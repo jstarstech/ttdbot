@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { AttachmentBuilder } from 'discord.js';
+import { AttachmentBuilder, ChannelType } from 'discord.js';
 import * as nodeFs from 'node:fs';
 import fs from 'node:fs/promises';
 import DiscordClient from '../DiscordClient';
@@ -101,6 +101,90 @@ describe('DiscordClient', () => {
 
     test('routes sends through a throttle that returns the callback result', async () => {
         await expect(client['sendThrottle'](() => 'sent')).resolves.toBe('sent');
+    });
+});
+
+describe('DiscordClient.getChannel', () => {
+    type FakeChannel = { id: string; type: ChannelType; send?: ReturnType<typeof vi.fn> };
+
+    const withChannelId = (id: string) =>
+        new DiscordClient({ ...mockConfig, discord_channel: [id] } as Config, mockLogger);
+
+    function setCachedChannels(channelClient: DiscordClient, channels: FakeChannel[]) {
+        const find = vi.fn((predicate: (channel: FakeChannel) => boolean) => channels.find(predicate));
+
+        channelClient['discordClient'] = { channels: { cache: { find } } } as never;
+        return find;
+    }
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+    });
+
+    test('finds and caches a guild text channel', async () => {
+        const channelClient = withChannelId('123');
+        const text = { id: '123', type: ChannelType.GuildText };
+        const find = setCachedChannels(channelClient, [{ id: '999', type: ChannelType.GuildText }, text]);
+
+        await expect(channelClient.getChannel()).resolves.toBe(text);
+        await expect(channelClient.getChannel()).resolves.toBe(text);
+        expect(find).toHaveBeenCalledTimes(1);
+    });
+
+    test('finds an announcement channel', async () => {
+        const channelClient = withChannelId('123');
+        const news = { id: '123', type: ChannelType.GuildAnnouncement };
+        setCachedChannels(channelClient, [news]);
+
+        await expect(channelClient.getChannel()).resolves.toBe(news);
+    });
+
+    test('finds a thread channel', async () => {
+        const channelClient = withChannelId('123');
+        const thread = { id: '123', type: ChannelType.PublicThread };
+        setCachedChannels(channelClient, [thread]);
+
+        await expect(channelClient.getChannel()).resolves.toBe(thread);
+    });
+
+    test('ignores a matching id with an unsupported channel type', async () => {
+        const channelClient = withChannelId('123');
+        setCachedChannels(channelClient, [{ id: '123', type: ChannelType.GuildVoice }]);
+
+        await expect(channelClient.getChannel()).resolves.toBeUndefined();
+        expect(mockLogger.error).toHaveBeenCalledWith('Cannot fetch the channel 123');
+    });
+
+    test('resets the cached channel on Unknown Channel', async () => {
+        const channelClient = withChannelId('123');
+        const stale = {
+            id: '123',
+            type: ChannelType.GuildText,
+            send: vi.fn().mockRejectedValue(Object.assign(new Error('Unknown Channel'), { code: 10003 }))
+        };
+        channelClient['channel'] = stale as never;
+
+        await expect(
+            channelClient.postMessage({ title: 'T', url: 'https://t.me/c/1', text: 'hi', mediaFiles: [] })
+        ).rejects.toThrow('Failed to forward message');
+
+        expect(channelClient['channel']).toBeUndefined();
+    });
+
+    test('keeps the cached channel on other send errors', async () => {
+        const channelClient = withChannelId('123');
+        const cached = {
+            id: '123',
+            type: ChannelType.GuildText,
+            send: vi.fn().mockRejectedValue(Object.assign(new Error('Missing Access'), { code: 50001 }))
+        };
+        channelClient['channel'] = cached as never;
+
+        await expect(
+            channelClient.postMessage({ title: 'T', url: 'https://t.me/c/1', text: 'hi', mediaFiles: [] })
+        ).rejects.toThrow('Failed to forward message');
+
+        expect(channelClient['channel']).toBe(cached);
     });
 });
 

@@ -1,4 +1,14 @@
-import { APIEmbed, AttachmentBuilder, ChannelType, Client, GatewayIntentBits, TextChannel } from 'discord.js';
+import {
+    APIEmbed,
+    AttachmentBuilder,
+    ChannelType,
+    Client,
+    GatewayIntentBits,
+    NewsChannel,
+    PrivateThreadChannel,
+    PublicThreadChannel,
+    TextChannel
+} from 'discord.js';
 import { createReadStream, statSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -43,6 +53,21 @@ const MAX_REQUEST_BYTES = 24 * 1024 * 1024;
 // Image types Discord renders in an embed; anything else is not attached.
 const IMAGE_EXTENSIONS = new Set(['.jpeg', '.jpg', '.png', '.webp', '.gif']);
 
+type ForwardChannel = TextChannel | NewsChannel | PublicThreadChannel | PrivateThreadChannel;
+
+// Guild text/announcement channels and threads all support sending embeds/files.
+const FORWARDABLE_CHANNEL_TYPES = new Set<ChannelType>([
+    ChannelType.GuildText,
+    ChannelType.GuildAnnouncement,
+    ChannelType.PublicThread,
+    ChannelType.PrivateThread,
+    ChannelType.AnnouncementThread
+]);
+
+function isUnknownChannelError(error: unknown): boolean {
+    return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 10003;
+}
+
 function HexColorToNumber(hexColor: string): number {
     return Number(hexColor.replace('#', '0x'));
 }
@@ -64,7 +89,7 @@ function isTransientSendError(error: unknown): boolean {
 
 export default class DiscordClient {
     private readonly config: Config;
-    private channel: TextChannel | undefined;
+    private channel: ForwardChannel | undefined;
     private discordClient: Client;
     private colors: number[] = [HexColorToNumber('#0057b8'), HexColorToNumber('#ffd700')];
     private lastColor: number;
@@ -114,13 +139,13 @@ export default class DiscordClient {
         await this.getLastMessageColor();
     }
 
-    async getChannel(): Promise<TextChannel | undefined> {
-        if (this.channel instanceof TextChannel) {
+    async getChannel(): Promise<ForwardChannel | undefined> {
+        if (this.channel) {
             return this.channel;
         }
 
-        this.channel = this.discordClient.channels.cache.find((channel): channel is TextChannel => {
-            return channel.id === this.config.discord_channel[0] && channel.type === ChannelType.GuildText;
+        this.channel = this.discordClient.channels.cache.find((channel): channel is ForwardChannel => {
+            return channel.id === this.config.discord_channel[0] && FORWARDABLE_CHANNEL_TYPES.has(channel.type);
         });
 
         if (this.channel === undefined) {
@@ -213,6 +238,9 @@ export default class DiscordClient {
                         });
                         await this.sendChunk(() => channel.send({ embeds, files: chunks.filesChunks[i] }));
                     } catch (error) {
+                        if (isUnknownChannelError(error)) {
+                            this.channel = undefined;
+                        }
                         this.logger.error(`Failed to send message chunk ${i}`, { error });
                         this.emitStatus(payload, { stage: 'failed', reason: 'Discord send error' });
                         delivered = false;
