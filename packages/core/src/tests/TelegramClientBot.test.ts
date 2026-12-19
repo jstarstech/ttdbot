@@ -84,6 +84,119 @@ describe('TelegramClientBot', () => {
         expect(telegramClientBot['eventsGrouped'].has(groupedId)).toBe(false);
     });
 
+    test('keeps the rest of an album when one item fails and removes its partial file', async () => {
+        const open = fs.open as unknown as ReturnType<typeof vi.fn>;
+        const rm = fs.rm as unknown as ReturnType<typeof vi.fn>;
+        open.mockReset();
+        rm.mockReset();
+        rm.mockResolvedValue(undefined);
+        open.mockImplementation(
+            async (file: string) =>
+                ({
+                    file,
+                    writeFile: vi.fn().mockResolvedValue(undefined),
+                    close: vi.fn().mockResolvedValue(undefined)
+                }) as never
+        );
+
+        const sender = Object.create(Api.Channel.prototype);
+        sender.title = 'Test';
+        sender.username = null;
+        sender.id = { toJSNumber: () => 555 };
+
+        const makeEvent = (id: number, caption: string) => ({
+            message: {
+                id,
+                groupedId: { toJSNumber: () => 1 },
+                message: caption,
+                photo: {},
+                getSender: vi.fn().mockResolvedValue(sender)
+            }
+        });
+
+        telegramClientBot['client'] = {
+            downloadMedia: vi
+                .fn()
+                .mockRejectedValueOnce(new Error('network'))
+                .mockImplementationOnce(
+                    async (_msg: unknown, params: { outputFile?: { write(c: Uint8Array): Promise<void> } }) => {
+                        await params.outputFile?.write(Buffer.from('ok'));
+                    }
+                )
+        } as never;
+
+        const onNewMessage = vi.fn();
+        telegramClientBot.on('newMessage', onNewMessage);
+        const groupedEvents = {
+            events: [makeEvent(1, 'album caption'), makeEvent(2, '')],
+            mediaFiles: [] as string[],
+            timeout: null
+        };
+
+        await (telegramClientBot as any).processGroupedMessage(1, groupedEvents);
+
+        const failedFile = open.mock.calls[0][0];
+        const deliveredFile = open.mock.calls[1][0];
+        expect(onNewMessage).toHaveBeenCalledTimes(1);
+        expect(onNewMessage.mock.calls[0][0]).toMatchObject({
+            text: 'album caption',
+            mediaFiles: [deliveredFile]
+        });
+        // Failed item's partial file is removed; the delivered file is cleaned after dispatch.
+        expect(rm.mock.calls.map((call: unknown[]) => call[0])).toEqual([failedFile, deliveredFile]);
+    });
+
+    test('removes already downloaded files when album processing throws', async () => {
+        const open = fs.open as unknown as ReturnType<typeof vi.fn>;
+        const rm = fs.rm as unknown as ReturnType<typeof vi.fn>;
+        open.mockReset();
+        rm.mockReset();
+        rm.mockResolvedValue(undefined);
+        open.mockImplementation(
+            async (file: string) =>
+                ({
+                    file,
+                    writeFile: vi.fn().mockResolvedValue(undefined),
+                    close: vi.fn().mockResolvedValue(undefined)
+                }) as never
+        );
+
+        telegramClientBot['client'] = {
+            downloadMedia: vi
+                .fn()
+                .mockImplementation(
+                    async (_msg: unknown, params: { outputFile?: { write(c: Uint8Array): Promise<void> } }) => {
+                        await params.outputFile?.write(Buffer.from('ok'));
+                    }
+                )
+        } as never;
+
+        const groupedEvents = {
+            events: [
+                {
+                    message: {
+                        id: 5,
+                        groupedId: { toJSNumber: () => 1 },
+                        message: '',
+                        video: {},
+                        // buildForwardPayload cannot read the sender -> throws after download.
+                        getSender: vi.fn().mockResolvedValue(undefined)
+                    }
+                }
+            ],
+            mediaFiles: [] as string[],
+            timeout: null
+        };
+
+        await (telegramClientBot as any).processGroupedMessage(1, groupedEvents);
+
+        expect(mockLogger.error).toHaveBeenCalledWith(
+            'Failed to process grouped message 1',
+            expect.objectContaining({ error: expect.any(Error) })
+        );
+        expect(rm).toHaveBeenCalledWith(open.mock.calls[0][0], { force: true });
+    });
+
     test('keeps late grouped events in a new batch while the previous batch is processing', async () => {
         const groupedId = 123;
         let firstDownloadResolve: () => void = () => undefined;
@@ -216,6 +329,48 @@ describe('TelegramClientBot._onNewMessage', () => {
 
         expect(grouped).toHaveBeenCalledTimes(1);
         expect(onNewMessage).not.toHaveBeenCalled();
+    });
+
+    test('forwards the caption when a gramjs media download fails', async () => {
+        telegramClientBot = makeBot({ ...mockConfig, input_channel_ids: [555] });
+
+        const open = fs.open as unknown as ReturnType<typeof vi.fn>;
+        const rm = fs.rm as unknown as ReturnType<typeof vi.fn>;
+        open.mockReset();
+        rm.mockReset();
+        rm.mockResolvedValue(undefined);
+        open.mockResolvedValue({
+            writeFile: vi.fn().mockResolvedValue(undefined),
+            close: vi.fn().mockResolvedValue(undefined)
+        });
+        telegramClientBot['client'] = {
+            downloadMedia: vi.fn().mockRejectedValue(new Error('network'))
+        } as never;
+
+        const sender = Object.create(Api.Channel.prototype);
+        sender.id = { toJSNumber: () => 555 };
+        sender.title = 'Test';
+        sender.username = null;
+
+        const event = {
+            message: {
+                id: 1,
+                groupedId: null,
+                message: 'caption survives',
+                video: {},
+                getSender: vi.fn().mockResolvedValue(sender)
+            }
+        };
+
+        const onNewMessage = vi.fn();
+        telegramClientBot.on('newMessage', onNewMessage);
+
+        await telegramClientBot._onNewMessage(event as never);
+
+        expect(onNewMessage).toHaveBeenCalledWith(
+            expect.objectContaining({ text: 'caption survives', mediaFiles: [] })
+        );
+        expect(rm).toHaveBeenCalledWith(open.mock.calls[0][0], { force: true });
     });
 });
 

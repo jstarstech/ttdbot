@@ -129,6 +129,7 @@ export default class TelegramClientBot extends TelegramSource {
 
             await this.dispatchNewMessage(eventsGroupedResult);
         } catch (error) {
+            await this.removeMediaFiles(groupedEvents.mediaFiles);
             this.logger.error(`Failed to process grouped message ${groupedId}`, { error });
         }
     }
