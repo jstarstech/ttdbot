@@ -1,7 +1,6 @@
-import shell from 'any-shell-escape';
 import pathToFfmpeg from 'ffmpeg-static';
 import { path as pathToFfprobe } from 'ffprobe-static';
-import { exec, spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { statSync, unlinkSync } from 'node:fs';
 import Path, { resolve } from 'node:path';
 import process from 'node:process';
@@ -217,24 +216,27 @@ export default class MediaConvert {
     }
 
     private static async probe(file: string): Promise<ProbeResult> {
-        // prettier-ignore
-        const ffprobeCmd = shell([
-            pathToFfprobe,
-            '-i', resolve(process.cwd(), file),
-            '-v', 'quiet',
-            '-print_format', 'json',
-            '-show_streams',
-            '-show_format',
-        ]);
+        const resultJson: string = await new Promise<string>((resolveJson, reject) => {
+            execFile(
+                pathToFfprobe,
+                [
+                    '-i',
+                    resolve(process.cwd(), file),
+                    '-v',
+                    'quiet',
+                    '-print_format',
+                    'json',
+                    '-show_streams',
+                    '-show_format'
+                ],
+                (err, stdout) => {
+                    if (err) {
+                        return reject(err);
+                    }
 
-        const resultJson: string = await new Promise((resolve, reject) => {
-            exec(ffprobeCmd, (err, stdout) => {
-                if (err) {
-                    return reject(err);
+                    resolveJson(stdout);
                 }
-
-                resolve(stdout);
-            });
+            );
         });
 
         try {

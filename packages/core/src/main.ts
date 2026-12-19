@@ -1,4 +1,4 @@
-import fs from 'fs-extra';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { loadConfig, workspaceRoot } from './Config.js';
 import DiscordClient from './DiscordClient.js';
@@ -12,10 +12,14 @@ try {
     const config = await loadConfig();
     config.dataDir = path.resolve(workspaceRoot, config.dataDir);
 
-    await fs.ensureDir(config.dataDir);
-    await fs.ensureDir(config.dataDir + '/logs');
-    await fs.ensureDir(config.dataDir + '/telegram_media');
-    await fs.ensureDir(config.dataDir + '/convert');
+    for (const dir of [
+        config.dataDir,
+        config.dataDir + '/logs',
+        config.dataDir + '/telegram_media',
+        config.dataDir + '/convert'
+    ]) {
+        await fs.mkdir(dir, { recursive: true });
+    }
 
     configureLogger(config);
 

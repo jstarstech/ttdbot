@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { AttachmentBuilder } from 'discord.js';
-import fs from 'fs-extra';
+import * as nodeFs from 'node:fs';
+import fs from 'node:fs/promises';
 import DiscordClient from '../DiscordClient';
 import { Config } from '../Config.js';
 import { ForwardPayload } from '../types.js';
@@ -22,12 +23,14 @@ const mocks = vi.hoisted(() => {
     return { instance, getCodec: vi.fn() };
 });
 
-vi.mock('fs-extra', () => ({
-    default: {
-        statSync: vi.fn(),
-        createReadStream: vi.fn(),
-        remove: vi.fn()
-    }
+vi.mock('node:fs', async importOriginal => ({
+    ...(await importOriginal<typeof import('node:fs')>()),
+    statSync: vi.fn(),
+    createReadStream: vi.fn()
+}));
+
+vi.mock('node:fs/promises', () => ({
+    default: { rm: vi.fn() }
 }));
 
 vi.mock('../MediaConvert', () => ({
@@ -39,8 +42,8 @@ vi.mock('../MediaConvert', () => ({
     }
 }));
 
-const statSync = fs.statSync as unknown as ReturnType<typeof vi.fn>;
-const createReadStream = fs.createReadStream as unknown as ReturnType<typeof vi.fn>;
+const statSync = nodeFs.statSync as unknown as ReturnType<typeof vi.fn>;
+const createReadStream = nodeFs.createReadStream as unknown as ReturnType<typeof vi.fn>;
 
 const mockConfig: Config = {
     dataDir: '/mock/data/dir',
@@ -180,7 +183,7 @@ describe('DiscordClient.prepareVideo', () => {
 
         const { files, remove, failed } = await client.prepareVideo('/data/telegram_media/clip.mp4');
 
-        expect(fs.remove).toHaveBeenCalledWith('/mock/data/dir/convert/clip-h264.mp4');
+        expect(fs.rm).toHaveBeenCalledWith('/mock/data/dir/convert/clip-h264.mp4', { force: true });
         expect(files).toEqual([]);
         expect(remove).toEqual([]);
         expect(failed).toBe(true);
@@ -270,7 +273,7 @@ describe('DiscordClient.buildChunks', () => {
             client.buildChunks(payload(['/data/telegram_media/v.mp4', '/data/telegram_media/missing.jpeg']))
         ).rejects.toThrow('missing image');
 
-        expect(fs.remove).toHaveBeenCalledWith('/mock/data/dir/convert/v-1.mp4');
+        expect(fs.rm).toHaveBeenCalledWith('/mock/data/dir/convert/v-1.mp4', { force: true });
     });
 
     test('uses the payload url for the embed', async () => {

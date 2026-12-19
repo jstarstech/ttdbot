@@ -6,7 +6,7 @@ import { Config } from '../Config.js';
 import winston from 'winston';
 
 vi.mock('node:child_process', () => ({
-    exec: vi.fn(),
+    execFile: vi.fn(),
     spawn: vi.fn()
 }));
 
@@ -156,21 +156,21 @@ describe('MediaConvert', () => {
     });
 
     test('should use container duration when stream duration is missing', async () => {
-        const exec = (await import('node:child_process')).exec as unknown as ReturnType<typeof vi.fn>;
+        const execFile = (await import('node:child_process')).execFile as unknown as ReturnType<typeof vi.fn>;
 
-        exec.mockImplementation((command, callback) => {
+        execFile.mockImplementation((_file, _args, callback) => {
             callback(null, JSON.stringify({ format: { duration: '12.5' } }), '');
             return {} as never;
         });
 
         await expect(MediaConvert.getDuration('source.mp4')).resolves.toBe(12.5);
-        expect(exec).toHaveBeenCalled();
+        expect(execFile).toHaveBeenCalled();
     });
 
     test('should prefer the video stream duration over an earlier audio stream', async () => {
-        const exec = (await import('node:child_process')).exec as unknown as ReturnType<typeof vi.fn>;
+        const execFile = (await import('node:child_process')).execFile as unknown as ReturnType<typeof vi.fn>;
 
-        exec.mockImplementation((command, callback) => {
+        execFile.mockImplementation((_file, _args, callback) => {
             callback(
                 null,
                 JSON.stringify({
@@ -189,9 +189,9 @@ describe('MediaConvert', () => {
     });
 
     test('should fall back to container duration when the stream duration is N/A', async () => {
-        const exec = (await import('node:child_process')).exec as unknown as ReturnType<typeof vi.fn>;
+        const execFile = (await import('node:child_process')).execFile as unknown as ReturnType<typeof vi.fn>;
 
-        exec.mockImplementation((command, callback) => {
+        execFile.mockImplementation((_file, _args, callback) => {
             callback(
                 null,
                 JSON.stringify({
@@ -207,9 +207,9 @@ describe('MediaConvert', () => {
     });
 
     test('should throw when neither video stream nor container has a valid duration', async () => {
-        const exec = (await import('node:child_process')).exec as unknown as ReturnType<typeof vi.fn>;
+        const execFile = (await import('node:child_process')).execFile as unknown as ReturnType<typeof vi.fn>;
 
-        exec.mockImplementation((command, callback) => {
+        execFile.mockImplementation((_file, _args, callback) => {
             callback(
                 null,
                 JSON.stringify({
@@ -226,9 +226,9 @@ describe('MediaConvert', () => {
     });
 
     test('should report the video stream codec', async () => {
-        const exec = (await import('node:child_process')).exec as unknown as ReturnType<typeof vi.fn>;
+        const execFile = (await import('node:child_process')).execFile as unknown as ReturnType<typeof vi.fn>;
 
-        exec.mockImplementation((command, callback) => {
+        execFile.mockImplementation((_file, _args, callback) => {
             callback(
                 null,
                 JSON.stringify({
@@ -375,14 +375,14 @@ describe('MediaConvert', () => {
     /*     test('should get video duration', async () => {
         const duration = await MediaConvert.getDuration('source.mp4');
         expect(duration).toBe(60);
-        expect(exec).toHaveBeenCalled();
+        expect(execFile).toHaveBeenCalled();
     });
 
     test('should convert video', async () => {
         mediaConvert.setSrc('source.mp4').setDst('destination.mp4');
         const result = await mediaConvert.convert();
         expect(result).toBe(true);
-        expect(exec).toHaveBeenCalled();
+        expect(execFile).toHaveBeenCalled();
     }, 600000);
 
     test('should split video by size', async () => {

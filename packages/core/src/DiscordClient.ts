@@ -1,5 +1,6 @@
 import { APIEmbed, AttachmentBuilder, ChannelType, Client, GatewayIntentBits, TextChannel } from 'discord.js';
-import fs from 'fs-extra';
+import { createReadStream, statSync } from 'node:fs';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { throttledQueue } from 'throttled-queue';
 import winston from 'winston';
@@ -239,7 +240,7 @@ export default class DiscordClient {
         // Remove split video parts
         for (const file of filePartsToRemove) {
             try {
-                await fs.remove(file);
+                await fs.rm(file, { force: true });
             } catch (err) {
                 this.logger.error(err);
             }
@@ -341,7 +342,7 @@ export default class DiscordClient {
                     }
 
                     if (IMAGE_EXTENSIONS.has(path.extname(mediaFile).toLowerCase())) {
-                        const imageBytes = fs.statSync(mediaFile).size;
+                        const imageBytes = statSync(mediaFile).size;
 
                         if (embeds.length >= MAX_EMBEDS_PER_MESSAGE || chunkFullFor(imageBytes)) {
                             startNewChunk();
@@ -364,7 +365,7 @@ export default class DiscordClient {
         } catch (error) {
             for (const file of filePartsToRemove) {
                 try {
-                    await fs.remove(file);
+                    await fs.rm(file, { force: true });
                 } catch {
                     // keep the original error
                 }
@@ -393,7 +394,7 @@ export default class DiscordClient {
 
         try {
             let videoFile = mediaFile;
-            let fSize = parseFloat((fs.statSync(mediaFile).size / (1024 * 1024)).toFixed(2));
+            let fSize = parseFloat((statSync(mediaFile).size / (1024 * 1024)).toFixed(2));
 
             // Discord cannot preview H.265/HEVC, so transcode small files to H.264.
             // Oversized files are re-encoded to H.264 by splitBySize() below regardless.
@@ -407,7 +408,7 @@ export default class DiscordClient {
                     await new MediaConvert(this.config, this.logger).setSrc(mediaFile).setDst(videoFile).convert();
                 } catch (error) {
                     try {
-                        await fs.remove(videoFile);
+                        await fs.rm(videoFile, { force: true });
                     } catch {
                         // keep the original conversion error
                     }
@@ -416,12 +417,12 @@ export default class DiscordClient {
 
                 remove.push(videoFile);
 
-                fSize = parseFloat((fs.statSync(videoFile).size / (1024 * 1024)).toFixed(2));
+                fSize = parseFloat((statSync(videoFile).size / (1024 * 1024)).toFixed(2));
             }
 
             if (fSize <= MAX_ATTACHMENT_MIB) {
-                files.push(new AttachmentBuilder(fs.createReadStream(videoFile), { name: path.basename(videoFile) }));
-                sizes.push(fs.statSync(videoFile).size);
+                files.push(new AttachmentBuilder(createReadStream(videoFile), { name: path.basename(videoFile) }));
+                sizes.push(statSync(videoFile).size);
             } else {
                 this.emitStatus(statusTarget, { stage: 'converting' });
                 const fileParts: string[] = await new MediaConvert(this.config, this.logger)
@@ -429,8 +430,8 @@ export default class DiscordClient {
                     .splitBySize();
 
                 for (const file of fileParts) {
-                    files.push(new AttachmentBuilder(fs.createReadStream(file), { name: path.basename(file) }));
-                    sizes.push(fs.statSync(file).size);
+                    files.push(new AttachmentBuilder(createReadStream(file), { name: path.basename(file) }));
+                    sizes.push(statSync(file).size);
                 }
 
                 remove.push(...fileParts);

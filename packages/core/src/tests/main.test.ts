@@ -18,8 +18,8 @@ vi.mock('../Config', () => ({
     workspaceRoot: '/tmp/ttdbot'
 }));
 
-vi.mock('fs-extra', () => ({
-    default: { ensureDir: vi.fn() }
+vi.mock('node:fs/promises', () => ({
+    default: { mkdir: vi.fn() }
 }));
 
 vi.mock('../Logger', () => ({
