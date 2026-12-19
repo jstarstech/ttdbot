@@ -119,7 +119,7 @@ export default class TelegramBotClient extends TelegramSource {
         }
     }
 
-    /** Deny by default: accept only allow-listed channels (chat id) or DM submitters (user id). */
+    /** Deny by default: accept allow-listed channels (chat id) or allow-listed users in private chats. */
     private isAllowed(ctx: Context): boolean {
         const allowedChats = this.config.bot?.allowed_chat_ids ?? [];
         const allowedUsers = this.config.bot?.allowed_user_ids ?? [];
@@ -128,7 +128,8 @@ export default class TelegramBotClient extends TelegramSource {
             return true;
         }
 
-        return ctx.from !== undefined && allowedUsers.includes(ctx.from.id);
+        // User allow-list is for DM submissions only; group posts must match allowed_chat_ids.
+        return ctx.chat?.type === 'private' && ctx.from !== undefined && allowedUsers.includes(ctx.from.id);
     }
 
     private async handle(ctx: Context): Promise<void> {

@@ -105,6 +105,20 @@ describe('TelegramBotClient allowlist', () => {
 
         expect(onNewMessage).not.toHaveBeenCalled();
     });
+
+    test('ignores an allow-listed user posting in a group chat', async () => {
+        const bot = makeBot();
+        const onNewMessage = vi.fn();
+        bot.on('newMessage', onNewMessage);
+
+        await (bot as any).handle({
+            msg: { message_id: 2, text: 'group chatter' },
+            chat: { id: -100333, type: 'supergroup', title: 'Some group' },
+            from: { id: 111 }
+        });
+
+        expect(onNewMessage).not.toHaveBeenCalled();
+    });
 });
 
 describe('TelegramBotClient.downloadMedia', () => {
