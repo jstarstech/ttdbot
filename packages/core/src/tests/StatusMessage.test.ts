@@ -78,10 +78,71 @@ describe('StatusMessage', () => {
 
     test('edit errors are swallowed and logged', async () => {
         const api = makeApi();
-        api.editMessageText.mockRejectedValue(new Error('400'));
+        api.editMessageText.mockRejectedValue(Object.assign(new Error('400'), { error_code: 400 }));
         const status = (await StatusMessage.create(api, 7, 'start', mockLogger))!;
         await status.finalize('done');
         expect(mockLogger.error).toHaveBeenCalled();
+        expect(api.editMessageText).toHaveBeenCalledTimes(1);
+    });
+
+    test('finalize retries a 429 after retry_after', async () => {
+        const api = makeApi();
+        const status = (await StatusMessage.create(api, 7, 'start', mockLogger))!;
+        api.editMessageText
+            .mockRejectedValueOnce(Object.assign(new Error('429'), { error_code: 429, parameters: { retry_after: 3 } }))
+            .mockResolvedValueOnce(true);
+
+        const finalize = status.finalize('done');
+        await vi.advanceTimersByTimeAsync(2999);
+        expect(api.editMessageText).toHaveBeenCalledTimes(1);
+
+        await vi.advanceTimersByTimeAsync(1);
+        await finalize;
+
+        expect(api.editMessageText).toHaveBeenCalledTimes(2);
+        expect(api.editMessageText).toHaveBeenLastCalledWith(7, 42, 'done');
+    });
+
+    test('finalize retries a network error after a short delay', async () => {
+        const api = makeApi();
+        const status = (await StatusMessage.create(api, 7, 'start', mockLogger))!;
+        api.editMessageText.mockRejectedValueOnce(new Error('network')).mockResolvedValueOnce(true);
+
+        const finalize = status.finalize('done');
+        await vi.advanceTimersByTimeAsync(2000);
+        await finalize;
+
+        expect(api.editMessageText).toHaveBeenCalledTimes(2);
+        expect(api.editMessageText).toHaveBeenLastCalledWith(7, 42, 'done');
+    });
+
+    test('finalize gives up after three attempts and logs the failure', async () => {
+        const api = makeApi();
+        const status = (await StatusMessage.create(api, 7, 'start', mockLogger))!;
+        api.editMessageText.mockRejectedValue(new Error('network'));
+
+        const finalize = status.finalize('done');
+        await vi.advanceTimersByTimeAsync(4001);
+        await finalize;
+
+        expect(api.editMessageText).toHaveBeenCalledTimes(3);
+        expect(mockLogger.error).toHaveBeenCalledWith('Failed to edit status message', {
+            error: expect.any(Error)
+        });
+    });
+
+    test('finalize does not retry a permanent Telegram error', async () => {
+        const api = makeApi();
+        const status = (await StatusMessage.create(api, 7, 'start', mockLogger))!;
+        api.editMessageText.mockRejectedValue(Object.assign(new Error('400'), { error_code: 400 }));
+
+        await status.finalize('done');
+
+        expect(api.editMessageText).toHaveBeenCalledTimes(1);
+        expect(mockLogger.warn).not.toHaveBeenCalled();
+        expect(mockLogger.error).toHaveBeenCalledWith('Failed to edit status message', {
+            error: expect.any(Error)
+        });
     });
 
     test('a failed edit is retryable: the text is not marked as sent on error', async () => {
@@ -111,7 +172,7 @@ describe('StatusMessage', () => {
             callCount++;
             const callNum = callCount;
             callOrder.push(`edit ${callNum} called`);
-            return new Promise<true>((resolve) => {
+            return new Promise<true>(resolve => {
                 if (callNum === 1) {
                     // First edit hangs until we resolve it
                     resolveFirstEdit = () => {

@@ -3,6 +3,8 @@ import winston from 'winston';
 // Telegram tolerates roughly one edit per second per chat; coalesce rapid stage
 // changes (a many-chunk upload) into throttled edits of the latest text.
 const EDIT_INTERVAL_MS = 1500;
+const FINALIZE_ATTEMPTS = 3;
+const FINALIZE_RETRY_DELAY_MS = 2000;
 
 /** Minimal structural slice of grammY's Api that StatusMessage needs. */
 export interface StatusApi {
@@ -92,16 +94,33 @@ export default class StatusMessage {
         this.latestText = text;
         // Wait for any in-flight edit to complete before queueing the final one.
         await this.editPromise;
-        await this.edit();
+        await this.edit(true);
     }
 
-    private async edit(): Promise<void> {
+    private async edit(final = false): Promise<void> {
         // Serialize edits: queue this edit after any in-flight edits complete.
-        this.editPromise = this.editPromise.then(() => this.performEdit());
+        this.editPromise = this.editPromise.then(() => this.performEdit(final));
         await this.editPromise;
     }
 
-    private async performEdit(): Promise<void> {
+    /** Delay before retrying a failed final edit, or undefined when the error is permanent. */
+    private static retryDelayMs(error: unknown): number | undefined {
+        if (typeof error === 'object' && error !== null) {
+            const candidate = error as { error_code?: unknown; parameters?: { retry_after?: unknown } };
+
+            if (typeof candidate.parameters?.retry_after === 'number' && candidate.parameters.retry_after > 0) {
+                return candidate.parameters.retry_after * 1000;
+            }
+
+            if (typeof candidate.error_code === 'number') {
+                return candidate.error_code === 429 ? FINALIZE_RETRY_DELAY_MS : undefined;
+            }
+        }
+
+        return FINALIZE_RETRY_DELAY_MS;
+    }
+
+    private async performEdit(final = false): Promise<void> {
         const text = this.latestText;
 
         // Telegram rejects no-op edits with a 400; skip them.
@@ -111,14 +130,26 @@ export default class StatusMessage {
 
         // Record attempt time for throttle spacing (before API call).
         this.lastEditAt = Date.now();
+        const attempts = final ? FINALIZE_ATTEMPTS : 1;
 
-        try {
-            await this.api.editMessageText(this.chatId, this.messageId, text);
-            // Only update lastSentText after the API call succeeds, so failed edits
-            // are retryable and not falsely marked as sent.
-            this.lastSentText = text;
-        } catch (error) {
-            this.logger.error('Failed to edit status message', { error });
+        for (let attempt = 1; attempt <= attempts; attempt++) {
+            try {
+                await this.api.editMessageText(this.chatId, this.messageId, text);
+                // Only update lastSentText after the API call succeeds, so failed edits
+                // are retryable and not falsely marked as sent.
+                this.lastSentText = text;
+                return;
+            } catch (error) {
+                const delay = attempt < attempts ? StatusMessage.retryDelayMs(error) : undefined;
+
+                if (delay === undefined) {
+                    this.logger.error('Failed to edit status message', { error });
+                    return;
+                }
+
+                this.logger.warn('Retrying status message edit', { error, delay });
+                await new Promise(resolve => setTimeout(resolve, delay));
+            }
         }
     }
 }
