@@ -9,7 +9,7 @@ import { StringSession } from 'telegram/sessions/index.js';
 import winston from 'winston';
 import { Config } from './Config.js';
 import _logger from './Logger.js';
-import TelegramSource from './TelegramSource.js';
+import TelegramSource, { enqueueForward } from './TelegramSource.js';
 import { eventsGrouped, eventsGroupedResult, ForwardPayload, MediaExtension } from './types.js';
 
 /** Backpressure-aware sink for gramjs downloads: writes each chunk straight to the file handle. */
@@ -37,6 +37,15 @@ function assertInteractiveTty(): void {
             'Telegram session is not authorized and stdin is not a TTY — run the login locally once and put the StringSession into config.yml "session_name"'
         );
     }
+}
+
+function createGroupedBatch(): eventsGrouped {
+    let markReady!: () => void;
+    const ready = new Promise<void>(resolve => {
+        markReady = resolve;
+    });
+
+    return { events: [], mediaFiles: [], timeout: null, ready, markReady, queued: false };
 }
 
 class CustomLogger extends Logger {
@@ -99,30 +108,28 @@ export default class TelegramClientBot extends TelegramSource {
 
         groupedEvents.timeout = setTimeout(() => {
             groupedEvents.timeout = null;
-            void this.processGroupedMessage(groupedId, groupedEvents);
+            groupedEvents.markReady?.();
+
+            if (this.eventsGrouped.get(groupedId) !== groupedEvents) {
+                return;
+            }
+
+            if (groupedEvents.events.length === 0) {
+                this.eventsGrouped.delete(groupedId);
+                return;
+            }
+
+            const nextGroupedEvents = createGroupedBatch();
+            this.eventsGrouped.set(groupedId, nextGroupedEvents);
+            this.scheduleGroupedMessageProcessing(groupedId, nextGroupedEvents);
         }, 5000);
     }
 
     private async processGroupedMessage(groupedId: number, groupedEvents: eventsGrouped): Promise<void> {
-        const currentGroupedEvents = this.eventsGrouped.get(groupedId);
+        await groupedEvents.ready;
 
         if (groupedEvents.events.length === 0) {
-            if (currentGroupedEvents === groupedEvents) {
-                this.eventsGrouped.delete(groupedId);
-            }
-
             return;
-        }
-
-        const nextGroupedEvents: eventsGrouped = {
-            events: [],
-            mediaFiles: [],
-            timeout: null
-        };
-
-        if (currentGroupedEvents === groupedEvents) {
-            this.eventsGrouped.set(groupedId, nextGroupedEvents);
-            this.scheduleGroupedMessageProcessing(groupedId, nextGroupedEvents);
         }
 
         try {
@@ -221,26 +228,30 @@ export default class TelegramClientBot extends TelegramSource {
         }
 
         const groupedId = msg.groupedId.toJSNumber();
+        let groupedEvents = this.eventsGrouped.get(groupedId);
 
-        if (!this.eventsGrouped.has(groupedId)) {
-            const groupedEvents: eventsGrouped = {
-                events: [event],
-                mediaFiles: [],
-                timeout: null
-            };
-
+        if (groupedEvents === undefined) {
+            groupedEvents = createGroupedBatch();
             this.eventsGrouped.set(groupedId, groupedEvents);
-            this.scheduleGroupedMessageProcessing(groupedId, groupedEvents);
-        } else {
-            const groupedEvents = this.eventsGrouped.get(groupedId) as eventsGrouped;
-            if (msg.message !== undefined && msg.message !== '') {
-                // Add event with a message text first
-                groupedEvents.events.unshift(event);
-            } else {
-                groupedEvents.events.push(event);
-            }
-            this.scheduleGroupedMessageProcessing(groupedId, groupedEvents);
         }
+
+        if (msg.message !== undefined && msg.message !== '') {
+            // Add event with a message text first
+            groupedEvents.events.unshift(event);
+        } else {
+            groupedEvents.events.push(event);
+        }
+
+        if (!groupedEvents.queued) {
+            groupedEvents.queued = true;
+
+            const target = groupedEvents;
+            void enqueueForward(() => this.processGroupedMessage(groupedId, target)).catch(error => {
+                this.logger.error(`Failed to process grouped message ${groupedId}`, { error });
+            });
+        }
+
+        this.scheduleGroupedMessageProcessing(groupedId, groupedEvents);
     }
 
     async _onNewMessage(event: NewMessageEvent) {
@@ -252,29 +263,31 @@ export default class TelegramClientBot extends TelegramSource {
 
         const sender = await msg.getSender();
 
-        let isFromList = false;
-
-        if (sender instanceof Api.Channel) {
-            if (this.config.input_channel_ids.includes(sender.id.toJSNumber())) {
-                isFromList = true;
-            }
-        }
-
-        if (!isFromList) {
+        if (!(sender instanceof Api.Channel)) {
             return;
         }
 
-        if (msg.groupedId !== null) {
-            return this._NewMessageGrouped(event);
+        if (!this.config.input_channel_ids.includes(sender.id.toJSNumber())) {
+            return;
         }
 
+        if (msg.groupedId !== null && msg.groupedId !== undefined) {
+            await this._NewMessageGrouped(event);
+            return;
+        }
+
+        void enqueueForward(() => this.processSingleMessage(event)).catch(error => {
+            this.logger.error('Failed to process message', { error });
+        });
+    }
+
+    private async processSingleMessage(event: NewMessageEvent): Promise<void> {
         const eventsGroupedResult: eventsGroupedResult = {
             events: [event],
             mediaFiles: []
         };
 
         await this.downloadMedia(event, eventsGroupedResult);
-
         await this.dispatchNewMessage(eventsGroupedResult);
     }
 

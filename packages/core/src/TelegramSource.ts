@@ -6,6 +6,23 @@ import { ForwardPayload, MediaExtension } from './types.js';
 
 const FILENAME_CHARS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
+let forwardTail: Promise<void> = Promise.resolve();
+
+/**
+ * Runs forwarding jobs one at a time in arrival order, shared by all sources.
+ * Handlers enqueue and return, so Telegram ingestion never waits on ffmpeg or Discord.
+ */
+export function enqueueForward(task: () => Promise<void>): Promise<void> {
+    const run = forwardTail.then(() => task());
+    forwardTail = run.catch(() => undefined);
+    return run;
+}
+
+/** Resolves when every currently enqueued forwarding job has finished. */
+export function forwardQueueIdle(): Promise<void> {
+    return forwardTail;
+}
+
 /** Random filename (35 chars from [1..35] of FILENAME_CHARS, matching the legacy generator). */
 function randomName(length = 35): string {
     let res = '';

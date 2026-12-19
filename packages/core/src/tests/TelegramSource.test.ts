@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import fs from 'node:fs/promises';
-import TelegramSource from '../TelegramSource';
+import TelegramSource, { enqueueForward, forwardQueueIdle } from '../TelegramSource';
 import { Config } from '../Config.js';
 import { ForwardPayload } from '../types.js';
 import winston from 'winston';
@@ -86,5 +86,46 @@ describe('TelegramSource.dispatch', () => {
         expect(rm).toHaveBeenCalledWith('/mock/data/telegram_media/a.jpeg', { force: true });
         expect(mockLogger.debug).not.toHaveBeenCalled();
         expect(order).toEqual(['listener']);
+    });
+});
+
+describe('forward queue', () => {
+    test('runs jobs one at a time in FIFO order', async () => {
+        const events: string[] = [];
+        let release!: () => void;
+
+        const first = enqueueForward(async () => {
+            events.push('first:start');
+            await new Promise<void>(resolve => {
+                release = resolve;
+            });
+            events.push('first:end');
+        });
+        const second = enqueueForward(async () => {
+            events.push('second:start');
+        });
+
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(events).toEqual(['first:start']);
+
+        release();
+        await Promise.all([first, second]);
+        await forwardQueueIdle();
+        expect(events).toEqual(['first:start', 'first:end', 'second:start']);
+    });
+
+    test('a failing job does not block the next queued job', async () => {
+        let ran = false;
+        const first = enqueueForward(async () => {
+            throw new Error('boom');
+        });
+        const second = enqueueForward(async () => {
+            ran = true;
+        });
+
+        await expect(first).rejects.toThrow('boom');
+        await second;
+        expect(ran).toBe(true);
     });
 });

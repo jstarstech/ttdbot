@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { Api } from 'telegram';
 import fs from 'node:fs/promises';
 import TelegramClientBot from '../TelegramClientBot';
+import { forwardQueueIdle } from '../TelegramSource';
 import { Config } from '../Config.js';
+import { ForwardPayload } from '../types.js';
 import winston from 'winston';
 
 vi.mock('node:fs/promises', () => ({
@@ -82,6 +84,33 @@ describe('TelegramClientBot', () => {
         await Promise.resolve();
 
         expect(telegramClientBot['eventsGrouped'].has(groupedId)).toBe(false);
+    });
+
+    test('forwards an album before a later single message', async () => {
+        const sender = Object.create(Api.Channel.prototype);
+        sender.id = { toJSNumber: () => 555 };
+        sender.title = 'Test';
+        sender.username = null;
+
+        telegramClientBot['config'] = { ...mockConfig, input_channel_ids: [555] };
+        vi.spyOn(telegramClientBot, 'downloadMedia').mockResolvedValue(undefined);
+        const order: string[] = [];
+        telegramClientBot.on('newMessage', (payload: ForwardPayload) => {
+            order.push(payload.text);
+        });
+
+        const makeEvent = (id: number, message: string, groupedId: unknown) => ({
+            message: { id, message, groupedId, getSender: vi.fn().mockResolvedValue(sender) }
+        });
+
+        await telegramClientBot._onNewMessage(makeEvent(1, 'album caption', { toJSNumber: () => 42 }) as never);
+        await telegramClientBot._onNewMessage(makeEvent(2, 'after album', null) as never);
+
+        expect(order).toEqual([]);
+        await vi.advanceTimersByTimeAsync(5000);
+        await forwardQueueIdle();
+
+        expect(order).toEqual(['album caption', 'after album']);
     });
 
     test('keeps the rest of an album when one item fails and removes its partial file', async () => {
@@ -303,6 +332,7 @@ describe('TelegramClientBot._onNewMessage', () => {
         telegramClientBot.on('newMessage', onNewMessage);
 
         await telegramClientBot._onNewMessage(makeChannelEvent(555) as never);
+        await forwardQueueIdle();
 
         expect(downloadMedia).toHaveBeenCalledTimes(1);
         expect(onNewMessage).toHaveBeenCalledWith(expect.objectContaining({ mediaFiles: [] }));
@@ -391,6 +421,7 @@ describe('TelegramClientBot._onNewMessage', () => {
         telegramClientBot.on('newMessage', onNewMessage);
 
         await telegramClientBot._onNewMessage(event as never);
+        await forwardQueueIdle();
 
         expect(onNewMessage).toHaveBeenCalledWith(
             expect.objectContaining({ text: 'caption survives', mediaFiles: [] })

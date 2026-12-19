@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { GrammyError } from 'grammy';
 import fs from 'node:fs/promises';
 import TelegramBotClient from '../TelegramBotClient';
+import { forwardQueueIdle } from '../TelegramSource';
 import { Config } from '../Config.js';
 import { ForwardPayload } from '../types.js';
 import winston from 'winston';
@@ -64,6 +65,7 @@ describe('TelegramBotClient allowlist', () => {
             chat: { id: 111, type: 'private' },
             from: { id: 111, first_name: 'Max' }
         });
+        await forwardQueueIdle();
 
         expect(onNewMessage).toHaveBeenCalledWith({
             title: 'Max',
@@ -72,6 +74,28 @@ describe('TelegramBotClient allowlist', () => {
             mediaFiles: [],
             sourceId: 111
         });
+    });
+
+    test('handle returns without waiting for the listener to finish', async () => {
+        const bot = makeBot();
+        let release!: () => void;
+        const listener = vi.fn(
+            () =>
+                new Promise<void>(resolve => {
+                    release = resolve;
+                })
+        );
+        bot.on('newMessage', listener);
+
+        await (bot as any).handle({
+            msg: { message_id: 5, text: 'slow' },
+            chat: { id: 111, type: 'private' },
+            from: { id: 111, first_name: 'Max' }
+        });
+        await vi.waitFor(() => expect(listener).toHaveBeenCalledTimes(1));
+
+        release();
+        await forwardQueueIdle();
     });
 
     test('accepts a channel post from an allow-listed chat', async () => {
@@ -384,6 +408,30 @@ describe('TelegramBotClient album grouping', () => {
         expect(payload.url).toBe('https://t.me/mychan/1');
     });
 
+    test('forwards an album before a later single message', async () => {
+        const bot = makeBot();
+        vi.spyOn(bot as any, 'downloadMedia').mockResolvedValue({ status: 'ok', file: '/m/a.jpeg' });
+        const order: string[] = [];
+        bot.on('newMessage', (payload: ForwardPayload) => {
+            order.push(payload.text);
+        });
+
+        await (bot as any).handle({
+            msg: { message_id: 1, media_group_id: 'G', caption: 'album caption', photo: [{ file_id: 'f1' }] },
+            chat: { id: -100222, username: 'mychan' }
+        });
+        await (bot as any).handle({
+            msg: { message_id: 2, text: 'after album' },
+            chat: { id: -100222, username: 'mychan' }
+        });
+
+        expect(order).toEqual([]);
+        await vi.advanceTimersByTimeAsync(5000);
+        await forwardQueueIdle();
+
+        expect(order).toEqual(['album caption', 'after album']);
+    });
+
     test('groups an album even when a media download outlasts the debounce', async () => {
         const bot = makeBot();
         const slow = (file: string) => () =>
@@ -462,6 +510,7 @@ describe('TelegramBotClient album grouping', () => {
         const ctx = dmCtx({ media_group_id: 'g2', audio: {} }, api);
         await (bot as any).handle(ctx);
         await vi.advanceTimersByTimeAsync(5000);
+        await forwardQueueIdle();
 
         expect(ctx.reply).toHaveBeenCalledWith('⚠️ Unsupported content (audio) — nothing to forward', {
             reply_parameters: { message_id: 5 }
@@ -608,6 +657,7 @@ describe('TelegramBotClient DM status replies', () => {
         const ctx = dmCtx({ sticker: {} });
 
         await (bot as any).handle(ctx);
+        await forwardQueueIdle();
 
         expect(ctx.reply).toHaveBeenCalledWith('⚠️ Unsupported content (sticker) — nothing to forward', {
             reply_parameters: { message_id: 5 }
@@ -622,6 +672,7 @@ describe('TelegramBotClient DM status replies', () => {
         const ctx = dmCtx({ text: 'hello' });
 
         await (bot as any).handle(ctx);
+        await forwardQueueIdle();
 
         expect(ctx.api.sendMessage).toHaveBeenCalledWith(111, '📤 Forwarding to Discord…', {
             reply_parameters: { message_id: 5 }
@@ -636,6 +687,7 @@ describe('TelegramBotClient DM status replies', () => {
         const ctx = dmCtx({ sticker: {}, caption: 'look' });
 
         await (bot as any).handle(ctx);
+        await forwardQueueIdle();
 
         expect(onNewMessage).toHaveBeenCalledWith(expect.objectContaining({ text: 'look', mediaFiles: [] }));
         expect(ctx.api.editMessageText).toHaveBeenCalledWith(111, 42, '✅ Delivered (text only; skipped: sticker)');
@@ -649,6 +701,7 @@ describe('TelegramBotClient DM status replies', () => {
         const ctx = dmCtx({ text: 'hello' });
 
         await (bot as any).handle(ctx);
+        await forwardQueueIdle();
 
         expect(ctx.api.editMessageText).toHaveBeenCalledWith(111, 42, '❌ Failed: Discord send error');
     });
@@ -665,6 +718,7 @@ describe('TelegramBotClient DM status replies', () => {
         };
 
         await (bot as any).handle(ctx);
+        await forwardQueueIdle();
 
         expect(ctx.reply).not.toHaveBeenCalled();
         expect(api.sendMessage).not.toHaveBeenCalled();
@@ -681,6 +735,7 @@ describe('TelegramBotClient DM status replies', () => {
             api: makeApi(),
             reply: vi.fn()
         });
+        await forwardQueueIdle();
 
         expect(onNewMessage).not.toHaveBeenCalled();
     });
@@ -693,6 +748,7 @@ describe('TelegramBotClient DM status replies', () => {
         const ctx = dmCtx({ video: { file_id: 'v' } });
 
         await (bot as any).handle(ctx);
+        await forwardQueueIdle();
 
         expect(ctx.api.editMessageText).toHaveBeenCalledWith(111, 42, '❌ Failed to fetch the video');
         expect(onNewMessage).not.toHaveBeenCalled();
@@ -706,6 +762,7 @@ describe('TelegramBotClient DM status replies', () => {
         const ctx = dmCtx({ video: { file_id: 'v' }, caption: 'look' });
 
         await (bot as any).handle(ctx);
+        await forwardQueueIdle();
 
         expect(onNewMessage).toHaveBeenCalledWith(expect.objectContaining({ text: 'look', mediaFiles: [] }));
         expect(ctx.api.editMessageText).toHaveBeenCalledWith(

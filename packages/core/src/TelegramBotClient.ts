@@ -6,7 +6,7 @@ import winston from 'winston';
 import { Config } from './Config.js';
 import _logger from './Logger.js';
 import StatusMessage from './StatusMessage.js';
-import TelegramSource from './TelegramSource.js';
+import TelegramSource, { enqueueForward } from './TelegramSource.js';
 import { ForwardPayload, MediaExtension } from './types.js';
 
 const GROUP_DEBOUNCE_MS = 5000;
@@ -26,6 +26,8 @@ interface AlbumBuffer {
     representative: Context;
     items: Context[];
     timeout: ReturnType<typeof setTimeout> | null;
+    ready: Promise<void>;
+    markReady: () => void;
 }
 
 export type MediaClassification =
@@ -219,7 +221,9 @@ export default class TelegramBotClient extends TelegramSource {
             return;
         }
 
-        await this.handleSingle(ctx);
+        void enqueueForward(() => this.handleSingle(ctx)).catch(error => {
+            this.logger.error('Failed to process Telegram message', { error });
+        });
     }
 
     private async handleSingle(ctx: Context): Promise<void> {
@@ -318,8 +322,18 @@ export default class TelegramBotClient extends TelegramSource {
         let album = this.albums.get(groupId);
 
         if (album === undefined) {
-            album = { representative: ctx, items: [], timeout: null };
+            let markReady!: () => void;
+            const ready = new Promise<void>(resolve => {
+                markReady = resolve;
+            });
+            album = { representative: ctx, items: [], timeout: null, ready, markReady };
+
             this.albums.set(groupId, album);
+
+            const target = album;
+            void enqueueForward(() => this.flushAlbum(groupId, target)).catch(error => {
+                this.logger.error(`Failed to process album ${groupId}`, { error });
+            });
         }
 
         // Prefer the caption-bearing message as the representative (its text/url wins).
@@ -331,18 +345,21 @@ export default class TelegramBotClient extends TelegramSource {
 
         album.items.push(ctx);
 
-        if (album.timeout) {
-            clearTimeout(album.timeout);
+        const current = album;
+        if (current.timeout) {
+            clearTimeout(current.timeout);
         }
-        album.timeout = setTimeout(() => void this.flushAlbum(groupId), GROUP_DEBOUNCE_MS);
+        current.timeout = setTimeout(() => {
+            current.timeout = null;
+            if (this.albums.get(groupId) === current) {
+                this.albums.delete(groupId);
+            }
+            current.markReady();
+        }, GROUP_DEBOUNCE_MS);
     }
 
-    private async flushAlbum(groupId: string): Promise<void> {
-        const album = this.albums.get(groupId);
-        if (album === undefined) {
-            return;
-        }
-        this.albums.delete(groupId);
+    private async flushAlbum(groupId: string, album: AlbumBuffer): Promise<void> {
+        await album.ready;
 
         const rep = album.representative;
         const text = rep.msg?.caption ?? rep.msg?.text ?? '';

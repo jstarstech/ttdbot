@@ -5,6 +5,9 @@ export interface eventsGrouped {
     events: NewMessageEvent[];
     mediaFiles: (string | AttachmentBuilder)[];
     timeout: ReturnType<typeof setTimeout> | null;
+    ready?: Promise<void>;
+    markReady?: () => void;
+    queued?: boolean;
 }
 
 export type eventsGroupedResult = Omit<eventsGrouped, 'timeout'>;
