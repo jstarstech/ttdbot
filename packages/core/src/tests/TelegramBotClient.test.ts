@@ -129,6 +129,7 @@ describe('TelegramBotClient.downloadMedia', () => {
     });
 
     afterEach(() => {
+        vi.useRealTimers();
         vi.unstubAllGlobals();
     });
 
@@ -231,7 +232,10 @@ describe('TelegramBotClient.downloadMedia', () => {
             api: { getFile }
         });
 
-        expect(fetchMock).toHaveBeenCalledWith('http://localhost:8082/TOK/videos/file_0.mp4');
+        expect(fetchMock).toHaveBeenCalledWith(
+            'http://localhost:8082/TOK/videos/file_0.mp4',
+            expect.objectContaining({ signal: expect.any(AbortSignal) })
+        );
         expect(result).toEqual({ status: 'ok', file: expect.stringMatching(/\.mp4$/) });
     });
 
@@ -255,6 +259,45 @@ describe('TelegramBotClient.downloadMedia', () => {
         });
 
         expect(result).toEqual({ status: 'unsupported', kind: 'document(audio/mpeg)' });
+    });
+
+    test('fails instead of hanging when the download never responds', async () => {
+        vi.useFakeTimers();
+        const bot = makeBot();
+        const getFile = vi.fn().mockResolvedValue({ file_path: 'photos/file.jpg' });
+        vi.stubGlobal(
+            'fetch',
+            vi.fn().mockImplementation((_url: string, init?: { signal?: AbortSignal }) => {
+                return new Promise((_resolve, reject) => {
+                    init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+                });
+            })
+        );
+
+        const pending = (bot as any).downloadMedia({
+            msg: { photo: [{ file_id: 'p' }] },
+            api: { getFile }
+        });
+        await vi.advanceTimersByTimeAsync(30_000);
+
+        await expect(pending).resolves.toEqual({ status: 'failed', kind: 'photo' });
+        expect(mockLogger.error).toHaveBeenCalledWith(expect.stringContaining('Failed to download bot media (jpeg)'));
+    });
+
+    test('fails instead of hanging when the response body stalls', async () => {
+        vi.useFakeTimers();
+        const bot = makeBot();
+        const getFile = vi.fn().mockResolvedValue({ file_path: 'photos/file.jpg' });
+        const stalledBody = new ReadableStream({ pull: () => new Promise(() => {}) });
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(stalledBody, { status: 200 })));
+
+        const pending = (bot as any).downloadMedia({
+            msg: { photo: [{ file_id: 'p' }] },
+            api: { getFile }
+        });
+        await vi.advanceTimersByTimeAsync(30_000);
+
+        await expect(pending).resolves.toEqual({ status: 'failed', kind: 'photo' });
     });
 
     test('returns none when the message has no media', async () => {

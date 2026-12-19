@@ -10,6 +10,7 @@ import { ForwardPayload, MediaExtension } from './types.js';
 
 const GROUP_DEBOUNCE_MS = 5000;
 const API_PROBE_TIMEOUT_MS = 5000;
+const DOWNLOAD_IDLE_TIMEOUT_MS = 30_000;
 const DEFAULT_API_ROOT = 'https://api.telegram.org';
 
 // Formats Discord renders in an embed; anything else stays a plain (unsupported) document.
@@ -37,14 +38,59 @@ export type DownloadResult =
     | { status: 'none' }
     | { status: 'failed'; kind: string }; // supported type whose getFile/fetch threw
 
-async function downloadUrl(url: string): Promise<Buffer> {
-    const response = await fetch(url);
+async function downloadUrl(url: string, idleTimeoutMs: number = DOWNLOAD_IDLE_TIMEOUT_MS): Promise<Buffer> {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
 
-    if (!response.ok) {
-        throw new Error(`file download failed: ${response.status}`);
+    const arm = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+            controller.abort();
+            void reader?.cancel().catch(() => undefined);
+        }, idleTimeoutMs);
+    };
+
+    try {
+        arm();
+
+        const response = await fetch(url, { signal: controller.signal });
+
+        if (!response.ok) {
+            void response.body?.cancel().catch(() => undefined);
+            throw new Error(`file download failed: ${response.status}`);
+        }
+
+        if (!response.body) {
+            // Fallback for fetch implementations that expose only arrayBuffer().
+            return Buffer.from(await response.arrayBuffer());
+        }
+
+        reader = response.body.getReader();
+        const chunks: Uint8Array[] = [];
+
+        for (;;) {
+            arm();
+            const { done, value } = await reader.read();
+
+            if (done) {
+                break;
+            }
+
+            chunks.push(value);
+        }
+
+        controller.signal.throwIfAborted();
+
+        return Buffer.concat(chunks);
+    } catch (error) {
+        if (controller.signal.aborted) {
+            throw new Error(`file download stalled for more than ${idleTimeoutMs} ms`, { cause: error });
+        }
+        throw error;
+    } finally {
+        clearTimeout(timer);
     }
-
-    return Buffer.from(await response.arrayBuffer());
 }
 
 /** Normalizes a grammY message context into a source-agnostic ForwardPayload. */
