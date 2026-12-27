@@ -54,12 +54,27 @@ describe('loadConfig', () => {
         await expect(loadConfig('/bad.yml')).rejects.toBeInstanceOf(Error);
     });
 
-    test('normalizes numeric discord_channel ids to strings', async () => {
+    test('rejects numeric discord_channel ids', async () => {
         readFile.mockResolvedValue(validYaml.replace('["123"]', '[123]'));
+        await expect(loadConfig('/bad.yml')).rejects.toThrow(/discord_channel/);
+
+        readFile.mockResolvedValue(validYaml.replace('["123"]', '[1234567890123456789]'));
+        await expect(loadConfig('/bad.yml')).rejects.toThrow(/discord_channel/);
+    });
+
+    test('rejects blank, null, and non-string discord_channel entries', async () => {
+        for (const entry of ['""', '"   "', 'null', 'true']) {
+            readFile.mockResolvedValue(validYaml.replace('["123"]', `[${entry}]`));
+            await expect(loadConfig('/bad.yml')).rejects.toThrow(/discord_channel/);
+        }
+    });
+
+    test('accepts a quoted snowflake discord_channel id', async () => {
+        readFile.mockResolvedValue(validYaml.replace('["123"]', '["1234567890123456789"]'));
 
         const config = await loadConfig('/some/config.yml');
 
-        expect(config.discord_channel).toEqual(['123']);
+        expect(config.discord_channel).toEqual(['1234567890123456789']);
     });
 
     test('rejects a missing or empty discord_channel', async () => {

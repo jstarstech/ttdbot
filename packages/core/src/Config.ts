@@ -45,11 +45,11 @@ function validateConfig(raw: unknown): Config {
     }
 
     const discordChannel = raw.discord_channel.map(value => {
-        if ((typeof value !== 'string' && typeof value !== 'number') || String(value).trim() === '') {
-            invalid('"discord_channel" entries must be non-empty strings or numbers');
+        if (typeof value !== 'string' || value.trim() === '') {
+            invalid('"discord_channel" entries must be non-empty strings (quote numeric ids)');
         }
 
-        return String(value);
+        return value;
     });
 
     if (
