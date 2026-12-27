@@ -2,9 +2,11 @@ import fs from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 import { Bot, Context, GrammyError } from 'grammy';
+import type { MessageEntity } from 'grammy/types';
 import winston from 'winston';
-import { Config } from './Config.js';
+import { Config, LinksConfig } from './Config.js';
 import _logger from './Logger.js';
+import { LinkEntity, renderMessageText } from './Links.js';
 import StatusMessage from './StatusMessage.js';
 import TelegramSource, { enqueueForward } from './TelegramSource.js';
 import { ForwardPayload, MediaExtension } from './types.js';
@@ -98,16 +100,38 @@ async function downloadUrl(url: string, dest: string, idleTimeoutMs: number = DO
     }
 }
 
+function toLinkEntities(entities: MessageEntity[] | undefined): LinkEntity[] {
+    return (entities ?? []).flatMap(entity => {
+        if (entity.type === 'text_link') {
+            return [{ offset: entity.offset, length: entity.length, url: entity.url }];
+        }
+
+        if (entity.type === 'url') {
+            return [{ offset: entity.offset, length: entity.length }];
+        }
+
+        return [];
+    });
+}
+
 /** Normalizes a grammY message context into a source-agnostic ForwardPayload. */
-function toForwardPayload(ctx: Context, mediaFiles: string[]): ForwardPayload {
+function toForwardPayload(ctx: Context, mediaFiles: string[], links?: LinksConfig): ForwardPayload {
     const msg = ctx.msg!;
     const chat = ctx.chat;
     const senderName = [ctx.from?.first_name, ctx.from?.last_name].filter(Boolean).join(' ');
     const title = chat?.title ?? (senderName || 'Telegram');
     const username = chat?.username;
     const url = username ? `https://t.me/${username}/${msg.message_id}` : 'https://example.org/';
+    const text = msg.caption ?? msg.text ?? '';
+    const entities = msg.caption !== undefined ? msg.caption_entities : msg.entities;
 
-    return { title, url, text: msg.caption ?? msg.text ?? '', mediaFiles, sourceId: ctx.from?.id ?? ctx.chat?.id };
+    return {
+        title,
+        url,
+        text: renderMessageText(text, toLinkEntities(entities), links),
+        mediaFiles,
+        sourceId: ctx.from?.id ?? ctx.chat?.id
+    };
 }
 
 /**
@@ -265,7 +289,7 @@ export default class TelegramBotClient extends TelegramSource {
             }
         }
 
-        const payload = toForwardPayload(ctx, file ? [file] : []);
+        const payload = toForwardPayload(ctx, file ? [file] : [], this.config.links);
         status?.attach(payload);
 
         await this.dispatch(payload);
@@ -401,7 +425,7 @@ export default class TelegramBotClient extends TelegramSource {
 
             const status = isDm ? await this.createDmStatus(rep, `📤 Processing album (${accepted} items)…`) : null;
 
-            const payload = toForwardPayload(rep, mediaFiles);
+            const payload = toForwardPayload(rep, mediaFiles, this.config.links);
             status?.attach(payload);
 
             await this.dispatch(payload);

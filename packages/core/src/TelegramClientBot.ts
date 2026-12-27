@@ -7,8 +7,9 @@ import { NewMessage, NewMessageEvent } from 'telegram/events/index.js';
 import { LogLevel, Logger } from 'telegram/extensions/Logger.js';
 import { StringSession } from 'telegram/sessions/index.js';
 import winston from 'winston';
-import { Config } from './Config.js';
+import { Config, LinksConfig } from './Config.js';
 import _logger from './Logger.js';
+import { LinkEntity, renderMessageText } from './Links.js';
 import TelegramSource, { enqueueForward } from './TelegramSource.js';
 import { eventsGrouped, eventsGroupedResult, ForwardPayload, MediaExtension } from './types.js';
 
@@ -61,11 +62,30 @@ class CustomLogger extends Logger {
     }
 }
 
+function toLinkEntities(entities: Api.TypeMessageEntity[] | undefined): LinkEntity[] {
+    return (entities ?? []).flatMap(entity => {
+        const raw = entity as { className?: string; offset: number; length: number; url?: string };
+
+        if (raw.className === 'MessageEntityTextUrl' && raw.url !== undefined) {
+            return [{ offset: raw.offset, length: raw.length, url: raw.url }];
+        }
+
+        if (raw.className === 'MessageEntityUrl') {
+            return [{ offset: raw.offset, length: raw.length }];
+        }
+
+        return [];
+    });
+}
+
 /**
  * Normalizes grouped gramjs events into a source-agnostic ForwardPayload
  * (channel title, t.me url, caption text, downloaded media).
  */
-async function buildForwardPayload(eventsGroupedResult: eventsGroupedResult): Promise<ForwardPayload> {
+async function buildForwardPayload(
+    eventsGroupedResult: eventsGroupedResult,
+    links?: LinksConfig
+): Promise<ForwardPayload> {
     const first = eventsGroupedResult.events[0];
     const sender = (await first.message.getSender()) as Api.Channel;
     let url = 'https://example.org/';
@@ -74,10 +94,12 @@ async function buildForwardPayload(eventsGroupedResult: eventsGroupedResult): Pr
         url = `https://t.me/${sender.username}/${first.message.id}`;
     }
 
+    const text = first.message.message ?? '';
+
     return {
         title: sender.title,
         url,
-        text: first.message.message,
+        text: renderMessageText(text, toLinkEntities(first.message.entities), links),
         mediaFiles: eventsGroupedResult.mediaFiles,
         sourceId: sender.id?.toJSNumber()
     };
@@ -298,6 +320,6 @@ export default class TelegramClientBot extends TelegramSource {
 
     /** Normalizes the grouped events and dispatches to listeners (then cleans up media). */
     private async dispatchNewMessage(eventsGroupedResult: eventsGroupedResult): Promise<void> {
-        await this.dispatch(await buildForwardPayload(eventsGroupedResult));
+        await this.dispatch(await buildForwardPayload(eventsGroupedResult, this.config.links));
     }
 }

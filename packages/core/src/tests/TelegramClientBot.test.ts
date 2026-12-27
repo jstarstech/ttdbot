@@ -173,6 +173,31 @@ describe('TelegramClientBot', () => {
         expect(rm.mock.calls.map((call: unknown[]) => call[0])).toEqual([failedFile, deliveredFile]);
     });
 
+    test('expands hidden text links when links are enabled', async () => {
+        telegramClientBot['config'] = { ...mockConfig, links: { enabled: true } };
+
+        const sender = Object.create(Api.Channel.prototype);
+        sender.id = { toJSNumber: () => 555 };
+        sender.title = 'Test';
+        sender.username = 'mychan';
+
+        const onNewMessage = vi.fn();
+        telegramClientBot.on('newMessage', onNewMessage);
+
+        await (telegramClientBot as any).processSingleMessage({
+            message: {
+                id: 7,
+                message: 'see link now',
+                entities: [{ className: 'MessageEntityTextUrl', offset: 4, length: 4, url: 'https://example.com/a' }],
+                getSender: vi.fn().mockResolvedValue(sender)
+            }
+        });
+
+        expect(onNewMessage).toHaveBeenCalledWith(
+            expect.objectContaining({ text: 'see [link](https://example.com/a) now' })
+        );
+    });
+
     test('removes already downloaded files when album processing throws', async () => {
         const open = fs.open as unknown as ReturnType<typeof vi.fn>;
         const rm = fs.rm as unknown as ReturnType<typeof vi.fn>;

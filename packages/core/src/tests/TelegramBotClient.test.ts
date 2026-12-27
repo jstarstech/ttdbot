@@ -115,6 +115,47 @@ describe('TelegramBotClient allowlist', () => {
         });
     });
 
+    test('expands hidden text links when links are enabled', async () => {
+        const bot = makeBot({ ...baseConfig, links: { enabled: true } });
+        const onNewMessage = vi.fn();
+        bot.on('newMessage', onNewMessage);
+
+        await (bot as any).handle({
+            msg: {
+                message_id: 9,
+                text: 'see link now',
+                entities: [{ type: 'text_link', offset: 4, length: 4, url: 'https://example.com/a' }]
+            },
+            chat: { id: -100222, type: 'channel', title: 'My Channel', username: 'mychan' }
+        });
+        await forwardQueueIdle();
+
+        expect(onNewMessage).toHaveBeenCalledWith(
+            expect.objectContaining({ text: 'see [link](https://example.com/a) now' })
+        );
+    });
+
+    test('removes blocked raw URLs when links are enabled', async () => {
+        const bot = makeBot({
+            ...baseConfig,
+            links: { enabled: true, blocked_domains: ['bad.test'] }
+        });
+        const onNewMessage = vi.fn();
+        bot.on('newMessage', onNewMessage);
+
+        await (bot as any).handle({
+            msg: {
+                message_id: 10,
+                text: 'go https://bad.test/a now',
+                entities: [{ type: 'url', offset: 3, length: 18 }]
+            },
+            chat: { id: -100222, type: 'channel', title: 'My Channel', username: 'mychan' }
+        });
+        await forwardQueueIdle();
+
+        expect(onNewMessage).toHaveBeenCalledWith(expect.objectContaining({ text: 'go  now' }));
+    });
+
     test('ignores messages from non-allow-listed sources', async () => {
         const bot = makeBot();
         const onNewMessage = vi.fn();
