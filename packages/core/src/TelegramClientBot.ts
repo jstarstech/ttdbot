@@ -287,8 +287,13 @@ export default class TelegramClientBot extends TelegramSource {
             mediaFiles: []
         };
 
-        await this.downloadMedia(event, eventsGroupedResult);
-        await this.dispatchNewMessage(eventsGroupedResult);
+        try {
+            await this.downloadMedia(event, eventsGroupedResult);
+            await this.dispatchNewMessage(eventsGroupedResult);
+        } catch (error) {
+            await this.removeMediaFiles(eventsGroupedResult.mediaFiles);
+            this.logger.error('Failed to process message', { error });
+        }
     }
 
     /** Normalizes the grouped events and dispatches to listeners (then cleans up media). */

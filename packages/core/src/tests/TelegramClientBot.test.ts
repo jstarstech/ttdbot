@@ -384,6 +384,57 @@ describe('TelegramClientBot._onNewMessage', () => {
         expect(onNewMessage).not.toHaveBeenCalled();
     });
 
+    test('removes downloaded media when single-message payload building throws', async () => {
+        telegramClientBot = makeBot({ ...mockConfig, input_channel_ids: [555] });
+
+        const open = fs.open as unknown as ReturnType<typeof vi.fn>;
+        const rm = fs.rm as unknown as ReturnType<typeof vi.fn>;
+        open.mockReset();
+        rm.mockReset();
+        rm.mockResolvedValue(undefined);
+        open.mockImplementation(
+            async (file: string) =>
+                ({
+                    file,
+                    writeFile: vi.fn().mockResolvedValue(undefined),
+                    close: vi.fn().mockResolvedValue(undefined)
+                }) as never
+        );
+
+        telegramClientBot['client'] = {
+            downloadMedia: vi.fn().mockImplementation(
+                async (_msg: unknown, params: { outputFile?: { write(c: Uint8Array): Promise<void> } }) => {
+                    await params.outputFile?.write(Buffer.from('ok'));
+                }
+            )
+        } as never;
+
+        const sender = Object.create(Api.Channel.prototype);
+        sender.id = { toJSNumber: () => 555 };
+
+        const event = {
+            message: {
+                id: 5,
+                groupedId: null,
+                message: '',
+                video: {},
+                getSender: vi
+                    .fn()
+                    .mockResolvedValueOnce(sender)
+                    .mockResolvedValueOnce(undefined)
+            }
+        };
+
+        await telegramClientBot._onNewMessage(event as never);
+        await forwardQueueIdle();
+
+        expect(mockLogger.error).toHaveBeenCalledWith(
+            'Failed to process message',
+            expect.objectContaining({ error: expect.any(Error) })
+        );
+        expect(rm).toHaveBeenCalledWith(open.mock.calls[0][0], { force: true });
+    });
+
     test('forwards the caption when a gramjs media download fails', async () => {
         telegramClientBot = makeBot({ ...mockConfig, input_channel_ids: [555] });
 
