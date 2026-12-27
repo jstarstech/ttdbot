@@ -559,6 +559,40 @@ describe('DiscordClient status emissions', () => {
     });
 });
 
+describe('DiscordClient postMessage cleanup', () => {
+    let client: DiscordClient;
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mocks.instance.setSrc.mockReturnValue(mocks.instance);
+        mocks.instance.setDst.mockReturnValue(mocks.instance);
+        mocks.instance.convert.mockResolvedValue(true);
+        mocks.instance.splitBySize.mockResolvedValue([
+            '/mock/data/dir/convert/v-1.mp4',
+            '/mock/data/dir/convert/v-2.mp4'
+        ]);
+        mocks.getCodec.mockResolvedValue('h264');
+        statSync.mockImplementation((file: string) => (file.includes('/convert/') ? { size: 9_000_000 } : mb(20)));
+        client = new DiscordClient(mockConfig, mockLogger);
+    });
+
+    test('removes split video parts after a successful send', async () => {
+        const send = vi.fn().mockResolvedValue(undefined);
+        vi.spyOn(client, 'getChannel').mockResolvedValue({ send } as never);
+
+        await client.postMessage({
+            title: 'My Channel',
+            url: 'https://t.me/mychan/42',
+            text: 'hello world',
+            mediaFiles: ['/data/telegram_media/v.mp4']
+        });
+
+        expect(fs.rm).toHaveBeenCalledTimes(2);
+        expect(fs.rm).toHaveBeenCalledWith('/mock/data/dir/convert/v-1.mp4', { force: true });
+        expect(fs.rm).toHaveBeenCalledWith('/mock/data/dir/convert/v-2.mp4', { force: true });
+    });
+});
+
 describe('DiscordClient send retries', () => {
     let client: DiscordClient;
 
