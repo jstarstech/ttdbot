@@ -9,11 +9,6 @@ import { Config } from './Config.js';
 import _logger from './Logger.js';
 import { trackActiveFile } from './TelegramSource.js';
 
-if (pathToFfmpeg === null) {
-    _logger.error('The pathToFfmpeg is null. Please check module ffmpeg-static');
-    process.exit(1);
-}
-
 // Discord's non-Nitro upload limit is 10 MB. Cap each split part below that,
 // leaving headroom for multipart/embed overhead and ffmpeg's soft -fs overshoot.
 const MAX_PART_SIZE_BYTES = 9_000_000;
