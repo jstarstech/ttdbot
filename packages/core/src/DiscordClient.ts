@@ -254,24 +254,19 @@ export default class DiscordClient {
             delivered = false;
         }
 
-        if (!delivered) {
-            // Keep the undelivered media parts so the media can be re-sent; the source
-            // deletes its downloads only when every listener reports success.
-            const keptFiles = [
-                ...payload.mediaFiles.filter((file): file is string => typeof file === 'string'),
-                ...filePartsToRemove
-            ];
-            this.logger.error(`Failed to forward message ${url}`, { url, keptFiles });
-            throw new Error(`Failed to forward message ${url}`);
-        }
-
-        // Remove split video parts
+        // Remove derived video files
         for (const file of filePartsToRemove) {
             try {
                 await fs.rm(file, { force: true });
             } catch (err) {
                 this.logger.error(err);
             }
+        }
+
+        if (!delivered) {
+            const keptFiles = payload.mediaFiles.filter((file): file is string => typeof file === 'string');
+            this.logger.error(`Failed to forward message ${url}`, { url, keptFiles });
+            throw new Error(`Failed to forward message ${url}`);
         }
 
         this.logger.info(`Message forwarded ${url}`, { url: url });
@@ -339,6 +334,7 @@ export default class DiscordClient {
                             remove,
                             failed: videoFailed
                         } = await this.prepareVideo(mediaFile, payload);
+                        filePartsToRemove.push(...remove);
                         failed = failed || videoFailed;
 
                         for (const [n, videoFile] of videoFiles.entries()) {
@@ -349,8 +345,6 @@ export default class DiscordClient {
                             files.push(videoFile);
                             chunkBytes += sizes[n];
                         }
-
-                        filePartsToRemove.push(...remove);
 
                         continue;
                     }
@@ -444,12 +438,12 @@ export default class DiscordClient {
                     .setSrc(videoFile)
                     .splitBySize();
 
-                for (const file of fileParts) {
-                    files.push(file);
-                    sizes.push(statSync(file).size);
-                }
-
                 remove.push(...fileParts);
+
+                for (const file of fileParts) {
+                    sizes.push(statSync(file).size);
+                    files.push(file);
+                }
             }
         } catch (error) {
             this.logger.error(`Failed to process video ${mediaFile}`, { error });
