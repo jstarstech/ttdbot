@@ -18,6 +18,10 @@ const MAX_PART_SIZE_BYTES = 9_000_000;
 // prints progress roughly twice a second while working).
 const FFMPEG_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 
+// ffprobe only reads local container headers (normally well under a second);
+// cap it so a corrupt file cannot stall the serial forwarding queue forever.
+const FFPROBE_TIMEOUT_MS = 30 * 1000;
+
 export default class MediaConvert {
     private src = '';
     private dest = '';
@@ -226,8 +230,15 @@ export default class MediaConvert {
                     '-show_streams',
                     '-show_format'
                 ],
+                { timeout: FFPROBE_TIMEOUT_MS, killSignal: 'SIGKILL' },
                 (err, stdout) => {
                     if (err) {
+                        if (err.killed) {
+                            return reject(
+                                new Error(`ffprobe timed out after ${FFPROBE_TIMEOUT_MS / 1000}s for file ${file}`)
+                            );
+                        }
+
                         return reject(err);
                     }
 

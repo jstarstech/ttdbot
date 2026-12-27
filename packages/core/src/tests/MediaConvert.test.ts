@@ -158,7 +158,7 @@ describe('MediaConvert', () => {
     test('should use container duration when stream duration is missing', async () => {
         const execFile = (await import('node:child_process')).execFile as unknown as ReturnType<typeof vi.fn>;
 
-        execFile.mockImplementation((_file, _args, callback) => {
+        execFile.mockImplementation((_file, _args, _options, callback) => {
             callback(null, JSON.stringify({ format: { duration: '12.5' } }), '');
             return {} as never;
         });
@@ -170,7 +170,7 @@ describe('MediaConvert', () => {
     test('should prefer the video stream duration over an earlier audio stream', async () => {
         const execFile = (await import('node:child_process')).execFile as unknown as ReturnType<typeof vi.fn>;
 
-        execFile.mockImplementation((_file, _args, callback) => {
+        execFile.mockImplementation((_file, _args, _options, callback) => {
             callback(
                 null,
                 JSON.stringify({
@@ -191,7 +191,7 @@ describe('MediaConvert', () => {
     test('should fall back to container duration when the stream duration is N/A', async () => {
         const execFile = (await import('node:child_process')).execFile as unknown as ReturnType<typeof vi.fn>;
 
-        execFile.mockImplementation((_file, _args, callback) => {
+        execFile.mockImplementation((_file, _args, _options, callback) => {
             callback(
                 null,
                 JSON.stringify({
@@ -209,7 +209,7 @@ describe('MediaConvert', () => {
     test('should throw when neither video stream nor container has a valid duration', async () => {
         const execFile = (await import('node:child_process')).execFile as unknown as ReturnType<typeof vi.fn>;
 
-        execFile.mockImplementation((_file, _args, callback) => {
+        execFile.mockImplementation((_file, _args, _options, callback) => {
             callback(
                 null,
                 JSON.stringify({
@@ -225,10 +225,24 @@ describe('MediaConvert', () => {
         );
     });
 
+    test('should bound ffprobe with a hard timeout and reject clearly when it fires', async () => {
+        const execFile = (await import('node:child_process')).execFile as unknown as ReturnType<typeof vi.fn>;
+
+        execFile.mockImplementation((_file, _args, options, callback) => {
+            expect(options).toEqual({ timeout: 30_000, killSignal: 'SIGKILL' });
+            callback(Object.assign(new Error('Command failed'), { killed: true, signal: 'SIGKILL' }), '', '');
+            return {} as never;
+        });
+
+        await expect(MediaConvert.getDuration('source.mp4')).rejects.toThrow(
+            'ffprobe timed out after 30s for file source.mp4'
+        );
+    });
+
     test('should report the video stream codec', async () => {
         const execFile = (await import('node:child_process')).execFile as unknown as ReturnType<typeof vi.fn>;
 
-        execFile.mockImplementation((_file, _args, callback) => {
+        execFile.mockImplementation((_file, _args, _options, callback) => {
             callback(
                 null,
                 JSON.stringify({
