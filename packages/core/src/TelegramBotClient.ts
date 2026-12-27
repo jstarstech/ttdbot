@@ -241,18 +241,12 @@ export default class TelegramBotClient extends TelegramSource {
             return;
         }
 
-        const status =
-            isDm && ctx.chat
-                ? await StatusMessage.create(
-                      ctx.api,
-                      ctx.chat.id,
-                      classification.kind === 'supported'
-                          ? '⬇️ Downloading from Telegram…'
-                          : '📤 Forwarding to Discord…',
-                      this.logger,
-                      msg.message_id
-                  )
-                : null;
+        const status = isDm
+            ? await this.createDmStatus(
+                  ctx,
+                  classification.kind === 'supported' ? '⬇️ Downloading from Telegram…' : '📤 Forwarding to Discord…'
+              )
+            : null;
 
         let file: string | null = null;
         let skippedNote = classification.kind === 'unsupported' ? `skipped: ${classification.media}` : null;
@@ -264,9 +258,7 @@ export default class TelegramBotClient extends TelegramSource {
                 file = result.file;
             } else {
                 if (!text) {
-                    await status?.finalize(
-                        `❌ Failed to fetch the ${classification.ext === 'mp4' ? 'video' : 'photo'}`
-                    );
+                    await status?.finish(`❌ Failed to fetch the ${classification.ext === 'mp4' ? 'video' : 'photo'}`);
                     return;
                 }
                 skippedNote = 'media download failed';
@@ -274,27 +266,44 @@ export default class TelegramBotClient extends TelegramSource {
         }
 
         const payload = toForwardPayload(ctx, file ? [file] : []);
-        const failures: string[] = [];
-
-        if (status) {
-            payload.onStatus = s => {
-                if (s.stage === 'converting') {
-                    status.update('🎞️ Converting video…');
-                } else if (s.stage === 'uploading') {
-                    status.update(`📤 Sending to Discord (${s.chunk}/${s.totalChunks})…`);
-                } else {
-                    failures.push(s.reason);
-                }
-            };
-        }
+        status?.attach(payload);
 
         await this.dispatch(payload);
 
-        if (failures.length > 0) {
-            await status?.finalize(`❌ Failed: ${failures[0]}`);
-        } else {
-            await status?.finalize(`✅ Delivered${skippedNote ? ` (text only; ${skippedNote})` : ''}`);
-        }
+        await status?.finish(`✅ Delivered${skippedNote ? ` (text only; ${skippedNote})` : ''}`);
+    }
+
+    /** Creates the DM progress message and wires stage updates/failures onto a payload. */
+    private async createDmStatus(
+        ctx: Context,
+        initialText: string
+    ): Promise<{
+        attach: (payload: ForwardPayload) => void;
+        finish: (finalText: string) => Promise<void>;
+    }> {
+        const status = await StatusMessage.create(ctx.api, ctx.chat!.id, initialText, this.logger, ctx.msg?.message_id);
+        const failures: string[] = [];
+
+        return {
+            attach: payload => {
+                if (!status) {
+                    return;
+                }
+
+                payload.onStatus = s => {
+                    if (s.stage === 'converting') {
+                        status.update('🎞️ Converting video…');
+                    } else if (s.stage === 'uploading') {
+                        status.update(`📤 Sending to Discord (${s.chunk}/${s.totalChunks})…`);
+                    } else {
+                        failures.push(s.reason);
+                    }
+                };
+            },
+            finish: async finalText => {
+                await status?.finalize(failures.length > 0 ? `❌ Failed: ${failures[0]}` : finalText);
+            }
+        };
     }
 
     /**
@@ -390,40 +399,15 @@ export default class TelegramBotClient extends TelegramSource {
                 return;
             }
 
-            const status =
-                isDm && rep.chat
-                    ? await StatusMessage.create(
-                          rep.api,
-                          rep.chat.id,
-                          `📤 Processing album (${accepted} items)…`,
-                          this.logger,
-                          rep.msg?.message_id
-                      )
-                    : null;
+            const status = isDm ? await this.createDmStatus(rep, `📤 Processing album (${accepted} items)…`) : null;
 
             const payload = toForwardPayload(rep, mediaFiles);
-            const failures: string[] = [];
-
-            if (status) {
-                payload.onStatus = s => {
-                    if (s.stage === 'converting') {
-                        status.update('🎞️ Converting video…');
-                    } else if (s.stage === 'uploading') {
-                        status.update(`📤 Sending to Discord (${s.chunk}/${s.totalChunks})…`);
-                    } else {
-                        failures.push(s.reason);
-                    }
-                };
-            }
+            status?.attach(payload);
 
             await this.dispatch(payload);
 
-            if (failures.length > 0) {
-                await status?.finalize(`❌ Failed: ${failures[0]}`);
-            } else {
-                const skipped = skippedKinds.length > 0 ? `; skipped: ${skippedKinds.join(', ')}` : '';
-                await status?.finalize(`✅ Delivered ${accepted} of ${results.length} items${skipped}`);
-            }
+            const skipped = skippedKinds.length > 0 ? `; skipped: ${skippedKinds.join(', ')}` : '';
+            await status?.finish(`✅ Delivered ${accepted} of ${results.length} items${skipped}`);
         } catch (error) {
             this.logger.error(`Failed to process album ${groupId}`, { error });
         }
