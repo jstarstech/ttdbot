@@ -56,4 +56,14 @@ describe('renderMessageText', () => {
             renderMessageText('x', entities, on({ allowed_domains: ['example.com'], blocked_domains: ['EXAMPLE.com'] }))
         ).toBe('x');
     });
+
+    test('canonicalizes trailing-dot and unicode domains before filtering', () => {
+        const trailingDot = [{ offset: 0, length: 1, url: 'https://bad.test./x' }];
+        expect(renderMessageText('x', trailingDot, on({ blocked_domains: ['bad.test'] }))).toBe('x');
+
+        const unicode = [{ offset: 0, length: 1, url: 'https://пример.рф/x' }];
+        expect(renderMessageText('x', unicode, on({ allowed_domains: ['пример.рф'] }))).toBe(
+            '[x](https://пример.рф/x)'
+        );
+    });
 });

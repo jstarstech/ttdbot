@@ -7,10 +7,23 @@ export interface LinkEntity {
     url?: string;
 }
 
+function canonicalDomain(domain: string): string {
+    const cleaned = domain
+        .trim()
+        .toLowerCase()
+        .replace(/^\.+|\.+$/g, '');
+
+    try {
+        return new URL(`http://${cleaned}`).hostname;
+    } catch {
+        return cleaned;
+    }
+}
+
 function hostAllowed(hostname: string, links: LinksConfig): boolean {
-    const host = hostname.toLowerCase();
+    const host = hostname.toLowerCase().replace(/\.+$/, '');
     const matches = (domain: string) => {
-        const normalized = domain.trim().toLowerCase().replace(/^\./, '');
+        const normalized = canonicalDomain(domain);
 
         return host === normalized || host.endsWith('.' + normalized);
     };
