@@ -54,3 +54,14 @@ bot:
 #   389599694:
 #     name: "My Name"
 #     url: "https://discord.com/users/<your-discord-id>"
+
+# Optional link handling in forwarded message text. Disabled by default (same as
+# before: raw URLs in text stay, hidden Telegram links become plain anchor text).
+# When enabled, valid http(s) links become Discord markdown links [text](url);
+# filtered links are dropped (hidden links keep only their anchor text).
+# allowed_domains empty/unset = all domains; blocked_domains always wins.
+# Both match subdomains too.
+# links:
+#   enabled: false
+#   allowed_domains: []
+#   blocked_domains: []

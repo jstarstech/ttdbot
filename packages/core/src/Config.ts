@@ -129,6 +129,27 @@ function validateConfig(raw: unknown): Config {
         }
     }
 
+    if (raw.links !== undefined) {
+        if (!isRecord(raw.links)) {
+            invalid('"links" must be a mapping');
+        }
+
+        if (raw.links.enabled !== undefined && typeof raw.links.enabled !== 'boolean') {
+            invalid('"links.enabled" must be a boolean');
+        }
+
+        for (const key of ['allowed_domains', 'blocked_domains'] as const) {
+            const value = raw.links[key];
+
+            if (
+                value !== undefined &&
+                (!Array.isArray(value) || value.some(domain => typeof domain !== 'string' || domain.trim() === ''))
+            ) {
+                invalid(`"links.${key}" must be a list of non-empty strings`);
+            }
+        }
+    }
+
     return { ...raw, discord_channel: discordChannel } as unknown as Config;
 }
 
@@ -153,6 +174,16 @@ export interface Config {
      * `url` replaces the link (unset → the name renders as plain text).
      */
     overrides?: Record<string, EmbedOverride>;
+    /** Opt-in link handling in forwarded message text. Disabled by default. */
+    links?: LinksConfig;
+}
+
+export interface LinksConfig {
+    enabled?: boolean;
+    /** Empty/unset = keep all domains; otherwise only these domains and subdomains. */
+    allowed_domains?: string[];
+    /** Always dropped; wins over allowed_domains. Matches subdomains too. */
+    blocked_domains?: string[];
 }
 
 export interface EmbedOverride {

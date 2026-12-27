@@ -135,4 +135,32 @@ user_client:
         readFile.mockResolvedValue(`${validYaml}media_retention_hours: "24"\n`);
         await expect(loadConfig('/bad.yml')).rejects.toThrow(/media_retention_hours/);
     });
+
+    test('accepts valid links config and keeps it optional by default', async () => {
+        readFile.mockResolvedValue(
+            `${validYaml}links:\n  enabled: true\n  allowed_domains: [example.com]\n  blocked_domains: [bad.test]\n`
+        );
+        const withLinks = await loadConfig('/some/config.yml');
+        expect(withLinks.links).toEqual({
+            enabled: true,
+            allowed_domains: ['example.com'],
+            blocked_domains: ['bad.test']
+        });
+
+        readFile.mockResolvedValue(validYaml);
+        const withoutLinks = await loadConfig('/some/config.yml');
+        expect(withoutLinks.links).toBeUndefined();
+    });
+
+    test('rejects malformed links config', async () => {
+        for (const block of [
+            'links: true\n',
+            'links:\n  enabled: "yes"\n',
+            'links:\n  allowed_domains: example.com\n',
+            'links:\n  blocked_domains: [""]\n'
+        ]) {
+            readFile.mockResolvedValue(`${validYaml}${block}`);
+            await expect(loadConfig('/bad.yml')).rejects.toThrow(/links/);
+        }
+    });
 });
