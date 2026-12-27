@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import fs from 'node:fs/promises';
-import TelegramSource, { enqueueForward, forwardQueueIdle, isForwardQueueBusy } from '../TelegramSource';
+import TelegramSource, { enqueueForward, forwardQueueIdle, isActiveFileTracked } from '../TelegramSource';
 import { Config } from '../Config.js';
 import { ForwardPayload } from '../types.js';
 import winston from 'winston';
@@ -23,6 +23,10 @@ class TestSource extends TelegramSource {
 
     publish(payload: ForwardPayload): Promise<void> {
         return this.dispatch(payload);
+    }
+
+    newMediaPath(): string {
+        return this.newMediaFilePath('mp4');
     }
 }
 
@@ -129,36 +133,23 @@ describe('forward queue', () => {
         expect(ran).toBe(true);
     });
 
-    test('reports busy while queued or running and clears after completion', async () => {
-        expect(isForwardQueueBusy()).toBe(false);
+    test('tracks files created by a running job and clears them after success or failure', async () => {
+        const source = new TestSource(config, mockLogger);
+        let file = '';
 
-        let release!: () => void;
-        const first = enqueueForward(
-            () =>
-                new Promise<void>(resolve => {
-                    release = resolve;
-                })
-        );
-        const second = enqueueForward(async () => {});
-
-        await Promise.resolve();
-        await Promise.resolve();
-        expect(isForwardQueueBusy()).toBe(true);
-
-        release();
-        await Promise.all([first, second]);
-        await forwardQueueIdle();
-
-        expect(isForwardQueueBusy()).toBe(false);
-    });
-
-    test('clears busy after a failing job', async () => {
-        const failing = enqueueForward(async () => {
-            throw new Error('boom');
+        await enqueueForward(async () => {
+            file = source.newMediaPath();
+            expect(isActiveFileTracked(file)).toBe(true);
         });
+        expect(isActiveFileTracked(file)).toBe(false);
 
-        await expect(failing).rejects.toThrow('boom');
-        await forwardQueueIdle();
-        expect(isForwardQueueBusy()).toBe(false);
+        await expect(
+            enqueueForward(async () => {
+                file = source.newMediaPath();
+                expect(isActiveFileTracked(file)).toBe(true);
+                throw new Error('boom');
+            })
+        ).rejects.toThrow('boom');
+        expect(isActiveFileTracked(file)).toBe(false);
     });
 });

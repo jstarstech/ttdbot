@@ -16,6 +16,7 @@ import winston from 'winston';
 import { Config } from './Config.js';
 import _logger from './Logger.js';
 import MediaConvert from './MediaConvert.js';
+import { trackActiveFile } from './TelegramSource.js';
 import { ForwardPayload, ForwardStatus } from './types.js';
 
 // Discord permits roughly 5 message sends per 5 seconds per channel. Throttle
@@ -416,6 +417,7 @@ export default class DiscordClient {
             if (codec === 'hevc' && fSize <= MAX_ATTACHMENT_MIB) {
                 this.emitStatus(statusTarget, { stage: 'converting' });
                 videoFile = `${this.config.dataDir}/convert/${path.parse(mediaFile).name}-h264.mp4`;
+                trackActiveFile(videoFile);
 
                 try {
                     await new MediaConvert(this.config, this.logger).setSrc(mediaFile).setDst(videoFile).convert();

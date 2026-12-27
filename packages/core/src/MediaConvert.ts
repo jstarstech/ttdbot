@@ -7,6 +7,7 @@ import process from 'node:process';
 import winston from 'winston';
 import { Config } from './Config.js';
 import _logger from './Logger.js';
+import { trackActiveFile } from './TelegramSource.js';
 
 if (pathToFfmpeg === null) {
     _logger.error('The pathToFfmpeg is null. Please check module ffmpeg-static');
@@ -93,6 +94,7 @@ export default class MediaConvert {
             while (currentDuration < totalDuration) {
                 const nextFileName = `${this.config.dataDir}/convert/${basename}-${i}.${extension}`;
                 currentFile = nextFileName;
+                trackActiveFile(nextFileName);
 
                 await this.splitVideoPart(this.src, currentDuration, nextFileName);
 

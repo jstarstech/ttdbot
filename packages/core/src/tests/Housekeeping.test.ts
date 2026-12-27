@@ -44,6 +44,18 @@ describe('removeStaleMedia', () => {
         });
     });
 
+    test('skips files protected by an in-flight forward job', async () => {
+        readdir.mockResolvedValue(['active.mp4', 'stale.mp4']);
+        stat.mockResolvedValue({ isFile: () => true, mtimeMs: 0 });
+
+        await removeStaleMedia(['/data/telegram_media'], MAX_AGE, mockLogger, NOW, file =>
+            file.endsWith('active.mp4')
+        );
+
+        expect(rm).toHaveBeenCalledTimes(1);
+        expect(rm).toHaveBeenCalledWith('/data/telegram_media/stale.mp4', { force: true });
+    });
+
     test('skips directories and fresh files', async () => {
         readdir.mockResolvedValue(['subdir', 'fresh.mp4']);
         stat.mockImplementation(async (file: string) =>

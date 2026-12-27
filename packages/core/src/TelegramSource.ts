@@ -7,31 +7,38 @@ import { ForwardPayload, MediaExtension } from './types.js';
 const FILENAME_CHARS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
 let forwardTail: Promise<void> = Promise.resolve();
-let pendingForwardJobs = 0;
+const activeFiles = new Set<string>();
+
+/** Marks a file owned by the current forward job so the stale-media sweeper leaves it alone. */
+export function trackActiveFile(file: string): void {
+    activeFiles.add(file);
+}
+
+/** True while the file belongs to the running forward job. */
+export function isActiveFileTracked(file: string): boolean {
+    return activeFiles.has(file);
+}
 
 /**
  * Runs forwarding jobs one at a time in arrival order, shared by all sources.
  * Handlers enqueue and return, so Telegram ingestion never waits on ffmpeg or Discord.
  */
 export function enqueueForward(task: () => Promise<void>): Promise<void> {
-    pendingForwardJobs++;
-    const run = forwardTail.then(() => task());
-    forwardTail = run
-        .catch(() => undefined)
-        .finally(() => {
-            pendingForwardJobs--;
-        });
+    const run = forwardTail.then(async () => {
+        try {
+            await task();
+        } finally {
+            // Jobs are serialized, so the set only ever holds the running job's files.
+            activeFiles.clear();
+        }
+    });
+    forwardTail = run.catch(() => undefined);
     return run;
 }
 
 /** Resolves when every currently enqueued forwarding job has finished. */
 export function forwardQueueIdle(): Promise<void> {
     return forwardTail;
-}
-
-/** True while any forward job is queued or running (used by the media sweeper). */
-export function isForwardQueueBusy(): boolean {
-    return pendingForwardJobs > 0;
 }
 
 /** Random filename (35 chars from [1..35] of FILENAME_CHARS, matching the legacy generator). */
@@ -104,6 +111,8 @@ export default abstract class TelegramSource extends EventEmitter {
 
     /** Path for a new downloaded file in `dataDir/telegram_media` with a random name. */
     protected newMediaFilePath(ext: MediaExtension): string {
-        return `${this.config.dataDir}/telegram_media/${randomName()}.${ext}`;
+        const file = `${this.config.dataDir}/telegram_media/${randomName()}.${ext}`;
+        trackActiveFile(file);
+        return file;
     }
 }

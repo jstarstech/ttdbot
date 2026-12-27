@@ -10,7 +10,8 @@ export async function removeStaleMedia(
     dirs: string[],
     maxAgeMs: number,
     logger: winston.Logger,
-    now: number = Date.now()
+    now: number = Date.now(),
+    isProtected: (file: string) => boolean = () => false
 ): Promise<void> {
     let removed = 0;
 
@@ -28,6 +29,10 @@ export async function removeStaleMedia(
 
         for (const entry of entries) {
             const file = path.join(dir, entry);
+
+            if (isProtected(file)) {
+                continue;
+            }
 
             try {
                 const stats = await fs.stat(file);
