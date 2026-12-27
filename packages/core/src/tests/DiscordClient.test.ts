@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { AttachmentBuilder, ChannelType } from 'discord.js';
+import { ChannelType } from 'discord.js';
 import * as nodeFs from 'node:fs';
 import fs from 'node:fs/promises';
 import DiscordClient from '../DiscordClient';
@@ -25,8 +25,7 @@ const mocks = vi.hoisted(() => {
 
 vi.mock('node:fs', async importOriginal => ({
     ...(await importOriginal<typeof import('node:fs')>()),
-    statSync: vi.fn(),
-    createReadStream: vi.fn()
+    statSync: vi.fn()
 }));
 
 vi.mock('node:fs/promises', () => ({
@@ -43,7 +42,6 @@ vi.mock('../MediaConvert', () => ({
 }));
 
 const statSync = nodeFs.statSync as unknown as ReturnType<typeof vi.fn>;
-const createReadStream = nodeFs.createReadStream as unknown as ReturnType<typeof vi.fn>;
 
 const mockConfig: Config = {
     dataDir: '/mock/data/dir',
@@ -78,7 +76,6 @@ describe('DiscordClient', () => {
         mocks.instance.splitBySize.mockResolvedValue([]);
         mocks.getCodec.mockResolvedValue('h264');
         statSync.mockReturnValue(mb(1));
-        createReadStream.mockReturnValue('STREAM');
 
         client = new DiscordClient(mockConfig, mockLogger);
     });
@@ -200,7 +197,6 @@ describe('DiscordClient.prepareVideo', () => {
         mocks.instance.splitBySize.mockResolvedValue([]);
         mocks.getCodec.mockResolvedValue('h264');
         statSync.mockReturnValue(mb(1));
-        createReadStream.mockReturnValue('STREAM');
 
         client = new DiscordClient(mockConfig, mockLogger);
     });
@@ -213,9 +209,7 @@ describe('DiscordClient.prepareVideo', () => {
         expect(mocks.instance.convert).not.toHaveBeenCalled();
         expect(mocks.instance.splitBySize).not.toHaveBeenCalled();
         expect(remove).toEqual([]);
-        expect(files).toHaveLength(1);
-        expect(files[0]).toBeInstanceOf(AttachmentBuilder);
-        expect(files[0].name).toBe('clip.mp4');
+        expect(files).toEqual(['/data/telegram_media/clip.mp4']);
     });
 
     test('transcodes a small HEVC mp4 to H.264 and marks it for removal', async () => {
@@ -229,7 +223,7 @@ describe('DiscordClient.prepareVideo', () => {
         expect(mocks.instance.setDst).toHaveBeenCalledWith(converted);
         expect(mocks.instance.convert).toHaveBeenCalled();
         expect(remove).toEqual([converted]);
-        expect(files.map(f => f.name)).toEqual(['clip-h264.mp4']);
+        expect(files).toEqual([converted]);
     });
 
     test('splits an oversized mp4 into parts', async () => {
@@ -241,7 +235,7 @@ describe('DiscordClient.prepareVideo', () => {
         expect(mocks.instance.convert).not.toHaveBeenCalled();
         expect(mocks.instance.splitBySize).toHaveBeenCalled();
         expect(remove).toEqual(['/p/clip-1.mp4', '/p/clip-2.mp4']);
-        expect(files.map(f => f.name)).toEqual(['clip-1.mp4', 'clip-2.mp4']);
+        expect(files).toEqual(['/p/clip-1.mp4', '/p/clip-2.mp4']);
     });
 
     test('logs, marks the failure and returns nothing when processing throws', async () => {
@@ -286,7 +280,6 @@ describe('DiscordClient.buildChunks', () => {
         mocks.instance.splitBySize.mockResolvedValue([]);
         mocks.getCodec.mockResolvedValue('h264');
         statSync.mockReturnValue(mb(1));
-        createReadStream.mockReturnValue('STREAM');
 
         client = new DiscordClient(mockConfig, mockLogger);
     });
@@ -312,8 +305,7 @@ describe('DiscordClient.buildChunks', () => {
 
         const chunk = chunks.filesChunks[0];
         expect(chunk[0]).toBe('/data/telegram_media/a.jpeg');
-        expect(chunk[1]).toBeInstanceOf(AttachmentBuilder);
-        expect((chunk[1] as AttachmentBuilder).name).toBe('b.mp4');
+        expect(chunk[1]).toBe('/data/telegram_media/b.mp4');
     });
 
     test('attaches a non-jpeg image instead of dropping it', async () => {
@@ -323,26 +315,6 @@ describe('DiscordClient.buildChunks', () => {
         expect(chunks.embedsChunks[0][1].image?.url).toBe('attachment://photo.png');
         expect(chunks.filesChunks[0]).toEqual(['/data/telegram_media/photo.png']);
         expect(chunks.failed).toBe(false);
-    });
-
-    test('attaches pre-built AttachmentBuilder entries instead of dropping them', async () => {
-        const builder = new AttachmentBuilder(Buffer.alloc(1024), { name: 'prebuilt.png' });
-
-        const chunks = await client.buildChunks(payload([builder]));
-
-        expect(chunks.filesChunks[0]).toEqual([builder]);
-        expect(chunks.embedsChunks[0]).toHaveLength(1); // only the caption embed
-    });
-
-    test('counts pre-built attachments towards the 10-file cap', async () => {
-        const builders = Array.from(
-            { length: 11 },
-            (_, n) => new AttachmentBuilder(Buffer.alloc(16), { name: `prebuilt-${n}.png` })
-        );
-
-        const chunks = await client.buildChunks(payload(builders));
-
-        expect(chunks.filesChunks.map(files => files.length)).toEqual([10, 1]);
     });
 
     test('removes created video parts when chunk building fails mid-way', async () => {
@@ -484,7 +456,6 @@ describe('DiscordClient status emissions', () => {
         mocks.instance.splitBySize.mockResolvedValue(['/mock/data/dir/convert/v-1.mp4']);
         mocks.getCodec.mockResolvedValue('h264');
         statSync.mockImplementation((file: string) => (file.includes('/convert/') ? { size: 9_000_000 } : mb(20)));
-        createReadStream.mockReturnValue('STREAM');
         client = new DiscordClient(mockConfig, mockLogger);
     });
 
@@ -599,7 +570,6 @@ describe('DiscordClient send retries', () => {
         mocks.instance.splitBySize.mockResolvedValue([]);
         mocks.getCodec.mockResolvedValue('h264');
         statSync.mockReturnValue(mb(1));
-        createReadStream.mockReturnValue('STREAM');
         client = new DiscordClient(mockConfig, mockLogger);
     });
 
@@ -655,6 +625,24 @@ describe('DiscordClient send retries', () => {
             expect.stringContaining('Message forwarded'),
             expect.anything()
         );
+    });
+
+    test('retries a transient send failure with the video path intact', async () => {
+        vi.useFakeTimers();
+        const send = vi.fn().mockRejectedValueOnce(transient()).mockResolvedValue(undefined);
+        vi.spyOn(client, 'getChannel').mockResolvedValue({ send } as never);
+
+        const forwarding = client.postMessage({
+            ...payload(),
+            mediaFiles: ['/data/telegram_media/clip.mp4']
+        });
+        forwarding.catch(() => undefined);
+        await vi.advanceTimersByTimeAsync(10_000);
+        await forwarding;
+
+        expect(send).toHaveBeenCalledTimes(2);
+        expect(send.mock.calls[0][0].files).toEqual(['/data/telegram_media/clip.mp4']);
+        expect(send.mock.calls[1][0].files).toEqual(['/data/telegram_media/clip.mp4']);
     });
 
     test('does not retry a non-transient error', async () => {

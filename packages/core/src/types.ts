@@ -1,9 +1,8 @@
-import { AttachmentBuilder } from 'discord.js';
 import { NewMessageEvent } from 'telegram/events/index.js';
 
 export interface eventsGrouped {
     events: NewMessageEvent[];
-    mediaFiles: (string | AttachmentBuilder)[];
+    mediaFiles: string[];
     timeout: ReturnType<typeof setTimeout> | null;
     ready?: Promise<void>;
     markReady?: () => void;
@@ -32,8 +31,8 @@ export interface ForwardPayload {
     url: string;
     /** Caption / message text. */
     text: string;
-    /** Local media file paths or pre-built Discord attachments. */
-    mediaFiles: (string | AttachmentBuilder)[];
+    /** Local media file paths. */
+    mediaFiles: string[];
     /** Originating Telegram user/chat id — used to look up an attribution override. */
     sourceId?: number;
     /** Optional stage-transition callback so the source can show live progress. */

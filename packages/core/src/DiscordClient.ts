@@ -1,6 +1,5 @@
 import {
     APIEmbed,
-    AttachmentBuilder,
     ChannelType,
     Client,
     GatewayIntentBits,
@@ -9,7 +8,7 @@ import {
     PublicThreadChannel,
     TextChannel
 } from 'discord.js';
-import { createReadStream, statSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { throttledQueue } from 'throttled-queue';
@@ -283,7 +282,7 @@ export default class DiscordClient {
      */
     async buildChunks(payload: ForwardPayload): Promise<{
         embedsChunks: APIEmbed[][];
-        filesChunks: (string | AttachmentBuilder)[][];
+        filesChunks: string[][];
         filePartsToRemove: string[];
         failed: boolean;
     }> {
@@ -294,7 +293,7 @@ export default class DiscordClient {
 
         const color = this.toggleColor();
         const embedsChunks: APIEmbed[][] = [];
-        const filesChunks: (string | AttachmentBuilder)[][] = [];
+        const filesChunks: string[][] = [];
 
         let embeds = embedsChunks[embedsChunks.push([]) - 1];
         let files = filesChunks[filesChunks.push([]) - 1];
@@ -332,20 +331,6 @@ export default class DiscordClient {
                 const chunk = mediaFiles.slice(i, i + chunkSize);
 
                 for (const mediaFile of chunk) {
-                    if (mediaFile instanceof AttachmentBuilder) {
-                        // Pre-built attachment: count its bytes when known (a stream's size is not).
-                        const bytes = Buffer.isBuffer(mediaFile.attachment) ? mediaFile.attachment.length : 0;
-
-                        if (chunkFullFor(bytes)) {
-                            startNewChunk();
-                        }
-
-                        files.push(mediaFile);
-                        chunkBytes += bytes;
-
-                        continue;
-                    }
-
                     if (mediaFile.endsWith('.mp4')) {
                         const {
                             files: videoFiles,
@@ -414,8 +399,8 @@ export default class DiscordClient {
     async prepareVideo(
         mediaFile: string,
         statusTarget?: ForwardPayload
-    ): Promise<{ files: AttachmentBuilder[]; sizes: number[]; remove: string[]; failed: boolean }> {
-        const files: AttachmentBuilder[] = [];
+    ): Promise<{ files: string[]; sizes: number[]; remove: string[]; failed: boolean }> {
+        const files: string[] = [];
         const sizes: number[] = [];
         const remove: string[] = [];
         let failed = false;
@@ -449,7 +434,7 @@ export default class DiscordClient {
             }
 
             if (fSize <= MAX_ATTACHMENT_MIB) {
-                files.push(new AttachmentBuilder(createReadStream(videoFile), { name: path.basename(videoFile) }));
+                files.push(videoFile);
                 sizes.push(statSync(videoFile).size);
             } else {
                 this.emitStatus(statusTarget, { stage: 'converting' });
@@ -458,7 +443,7 @@ export default class DiscordClient {
                     .splitBySize();
 
                 for (const file of fileParts) {
-                    files.push(new AttachmentBuilder(createReadStream(file), { name: path.basename(file) }));
+                    files.push(file);
                     sizes.push(statSync(file).size);
                 }
 
