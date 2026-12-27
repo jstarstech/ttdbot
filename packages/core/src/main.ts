@@ -52,6 +52,7 @@ try {
         sourceFactories.push(() => new TelegramBotClient(config));
     }
 
+    let startedSources = 0;
     for (const createSource of sourceFactories) {
         // A broken config or failed init of one source must not take down the others.
         try {
@@ -59,10 +60,17 @@ try {
             // Rejections are collected by TelegramSource.dispatch, which then keeps the media.
             source.addListener('newMessage', payload => discordClient.postMessage(payload));
             await source.init();
+            startedSources++;
         } catch (error) {
             logger.error('Failed to start a Telegram source', { error });
         }
     }
+
+    if (startedSources === 0) {
+        logger.error('No Telegram sources started');
+        process.exit(1);
+    }
 } catch (e) {
     logger.error(e);
+    process.exit(1);
 }
